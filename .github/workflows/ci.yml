@@ -1,0 +1,60 @@
+name: CI
+
+# GitHub-hosted runners only. The pack runs against the Dodd core: each run checks out the
+# core at the tag this release is tested against (v0.60.0, the whole of host.core), installs
+# it and runs the pack's checks with DODD_CORE_ROOT set. The pack has no dependencies of its
+# own. The core is public: its checkout needs no key.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      core-ref:
+        description: "Core branch, tag or commit to test against (default: v0.60.0)"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Checks (${{ matrix.os }}, Node ${{ matrix.node }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [24, 26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      DODD_CORE_ROOT: ${{ github.workspace }}/core
+      DODD_NO_BROWSER: "1"
+    steps:
+      # Git for Windows sets core.autocrlf=true in its system config; the fixtures compare bytes.
+      - name: No line-ending conversion
+        shell: bash
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          path: pack
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Dodd-Zone/dodd
+          ref: ${{ inputs.core-ref || 'v0.60.0' }}
+          path: core
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: core/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install the core
+        working-directory: core
+        run: pnpm install --frozen-lockfile
+      - name: Self-tests
+        working-directory: pack
+        run: node scripts/selftest.mjs

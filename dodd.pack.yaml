@@ -1,0 +1,38 @@
+schema: dodd.pack/1
+id: agent-integration
+version: 0.2.0
+label: Agent integration
+description: Sets up Claude Code, Codex and Antigravity homes for a Dodd workspace (the `dodd sync <host>` command), records what each home had so --uninstall can put it back, and installs Dodd's Git checks (on by default in the workspace, opt-in per project repository).
+packApi: 1
+# The core's shim runs `agent-sync` (ops/scripts/lib/agent-integration-shim.mjs) and its activation
+# store feeds skill delivery. The copied sync code imports core internals (x-core-internals), so
+# the upper bound stays below the next minor. Tested on core 0.60.0.
+host:
+  core: ">=0.60.0 <0.61.0"
+requires:
+  capabilities: []
+contributions:
+  # `dodd sync <host>` and the core sync scripts hand their work to this command.
+  - { id: agent-sync, type: command, entry: bin/agent-sync.mjs, files: [bin/, src/] }
+# Pack API grants cover host actions; this command uses none. It reads and writes the
+# harness homes and the workspace's Git hooks with the local trust of a command the owner runs,
+# and loads these core modules through src/core.mjs (DODD_CORE_ROOT).
+x-core-internals:
+  via: src/core.mjs
+  modules:
+    - ops/scripts/lib/changelog.mjs
+    - ops/parity/capabilities.mjs
+    - ops/scripts/lib/staging.mjs
+    - ops/scripts/lib/versions.mjs
+    - ops/scripts/lib/mcp-config.mjs
+    - packages/activation/src/index.mjs
+    - ops/scripts/lib/instruction-imports.mjs
+    - ops/scripts/lib/leak-rules.mjs
+    - ops/scripts/statusline.mjs
+    - packages/core-lib/src/is-main.mjs
+    - packages/core-lib/src/frontmatter.mjs
+    - packages/core-lib/src/pack-gate-fallback.mjs
+    - packages/core-lib/src/pack-gate.mjs
+    - plugins/dodd/hooks/git-guard-lib.mjs
+  reads: [workspace instructions, pack set, capability catalog, profiles]
+  writes: [harness homes, workspace AGENTS.md, workspace and opted-in Git hooks, pack state under .dodd/packs/agent-integration]

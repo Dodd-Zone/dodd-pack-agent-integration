@@ -1,0 +1,2 @@
+name: agent-integration
+description: The agent-integration pack has no dashboard parts; this folder lets the pack host find it (packs are found through moduleRoots). Its command is `agent-sync`, which `dodd sync <host>` runs. See docs/agent-integration.md.
