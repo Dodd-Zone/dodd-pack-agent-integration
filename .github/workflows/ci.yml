@@ -19,6 +19,42 @@ permissions:
   contents: read
 
 jobs:
+  # Leak scan with the core's scanner (ops/scripts/leak-scan.mjs): the generic rules (emails,
+  # token shapes, absolute user paths) plus the org denylist, a repository secret passed through
+  # env and never printed. Pushes, manual runs and same-repo pull requests require the denylist
+  # and also scan every version in the history; pull requests from forks get no secrets and run
+  # the generic rules only. Exceptions, each with a reason, live in .leak-scan-allow.json.
+  leak-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: pack
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Core checkout
+        uses: actions/checkout@v4
+        with:
+          repository: Dodd-Zone/dodd
+          ref: v0.60.0
+          path: core
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Leak scan
+        env:
+          LEAK_SCAN_DENYLIST: ${{ secrets.LEAK_SCAN_DENYLIST }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -z "$LEAK_SCAN_DENYLIST" ]; then
+            node core/ops/scripts/leak-scan.mjs --root pack
+          else
+            node core/ops/scripts/leak-scan.mjs --root pack --require-denylist
+            node core/ops/scripts/leak-scan.mjs --root pack --require-denylist --history
+          fi
+
   checks:
     name: Checks (${{ matrix.os }}, Node ${{ matrix.node }})
     strategy:
