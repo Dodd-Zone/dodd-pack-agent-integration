@@ -4,7 +4,7 @@ Sets up Claude Code, Codex and Antigravity homes for a Dodd workspace: the `dodd
 
 ## Requirements
 
-Node.js 24 or newer and a Dodd core in `>=0.60.0 <0.61.0` (`dodd.pack.yaml` `host.core`; tested on core 0.60.0). The upper bound stays below 0.61 because the copied sync code imports core internals (`x-core-internals`).
+Node.js 24 or newer and a Dodd core in `>=0.60.0 <0.62.0` (`dodd.pack.yaml` `host.core`; tested on core 0.60.0 and a core 0.61 development build). The upper bound stays below 0.62 because the copied sync code imports core internals (`x-core-internals`).
 
 ## Install
 

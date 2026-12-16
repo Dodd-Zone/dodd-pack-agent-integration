@@ -1,14 +1,15 @@
 schema: dodd.pack/1
 id: agent-integration
-version: 0.2.0
+version: 0.2.1
 label: Agent integration
 description: Sets up Claude Code, Codex and Antigravity homes for a Dodd workspace (the `dodd sync <host>` command), records what each home had so --uninstall can put it back, and installs Dodd's Git checks (on by default in the workspace, opt-in per project repository).
 packApi: 1
 # The core's shim runs `agent-sync` (ops/scripts/lib/agent-integration-shim.mjs) and its activation
 # store feeds skill delivery. The copied sync code imports core internals (x-core-internals), so
-# the upper bound stays below the next minor. Tested on core 0.60.0.
+# the range spans two minors only because none of those modules changed between core 0.60.0 and
+# 0.61. Tested on core 0.60.0 and on a core 0.61 development build.
 host:
-  core: ">=0.60.0 <0.61.0"
+  core: ">=0.60.0 <0.62.0"
 requires:
   capabilities: []
 contributions:
