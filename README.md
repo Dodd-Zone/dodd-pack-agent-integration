@@ -16,8 +16,7 @@
 
 <a href="https://github.com/Dodd-Zone/dodd-pack-agent-integration/actions/workflows/ci.yml"><img alt="CI status" src="https://img.shields.io/github/actions/workflow/status/Dodd-Zone/dodd-pack-agent-integration/ci.yml?branch=main&style=flat-square&label=ci"></a>
 <a href="https://github.com/Dodd-Zone/dodd-pack-agent-integration/tags"><img alt="Latest release tag" src="https://img.shields.io/github/v/tag/Dodd-Zone/dodd-pack-agent-integration?sort=semver&style=flat-square&label=release"></a>
-<!-- The core range below is host.core in dodd.pack.yaml: update it with the range. -->
-<a href="dodd.pack.yaml"><img alt="Supports Dōdd core 0.60 and 0.61" src="https://img.shields.io/badge/core-%3E%3D0.60%20%3C0.62-5f6b69?style=flat-square"></a>
+<a href="dodd.pack.yaml"><img alt="Supports Dōdd core 0.60 and 0.61" src="https://img.shields.io/badge/core-%3E%3D0.60%20%3C0.62-5f6b69?style=flat-square"></a><!-- core range = host.core in dodd.pack.yaml: update this badge with the range -->
 <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/Dodd-Zone/dodd-pack-agent-integration?style=flat-square"></a>
 
 </div>
