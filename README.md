@@ -62,7 +62,7 @@ project repository). See [docs/agent-integration.md](docs/agent-integration.md).
 
 > [!IMPORTANT]
 > You need Node.js 24 or newer and a Dōdd core in `>=0.60.0 <0.62.0` (`host.core` in
-> [`dodd.pack.yaml`](dodd.pack.yaml); tested on core 0.60.0 and a core 0.61 development build). The
+> [`dodd.pack.yaml`](dodd.pack.yaml); tested on core 0.60.0 and on a 0.61 build before the 0.61.0 release). The
 > upper bound stays below 0.62 because the copied sync code imports core internals
 > (`x-core-internals`).
 
@@ -102,12 +102,12 @@ own; it uses the core's.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pack-dark.png">
-  <img src="docs/assets/pack-light.png" width="100%" alt="Agent integration pack: dodd packs install agent-integration, the core's gate, then each contribution and where it shows: agent-sync (command) → dodd sync for claude-code, codex and antigravity; git-checks → Dōdd Git checks in the workspace and opted-in repositories.">
+  <img src="docs/assets/pack-light.png" width="100%" alt="Agent integration pack: dodd packs install agent-integration --yes, the core's gate, then its one contribution, the agent-sync command, and where it shows: dodd sync for claude-code, codex and antigravity, and, through its git-checks subcommand, Dōdd's Git checks in the workspace and opted-in repositories.">
 </picture>
 
 The pack has one contribution, the `agent-sync` command (`bin/agent-sync.mjs`). `dodd sync <host>`
 and the core's sync scripts hand their work to it while the pack is active. It reads and writes the
-harness homes and the workspace's Git hooks with the local trust of a command you run, and loads
+harness homes and, through its `git-checks` subcommand, the workspace's Git hooks, with the local trust of a command you run, and loads
 the core modules it needs through `src/core.mjs` (`DODD_CORE_ROOT`).
 
 ## Remove

@@ -38,42 +38,39 @@ body{margin:0;background:var(--page);font:400 14px/1.4 Inter,Arial,sans-serif;co
 <body>
 <div id="frame">
 <div class="head"><span class="eyebrow">Where it plugs in</span><h1>What the Agent integration pack adds</h1></div>
-<div class="map" role="img" aria-label="Agent integration pack: dodd packs install agent-integration, the core's gate, then each contribution and where it shows: agent-sync (command) → dodd sync &lt;host&gt;; git-checks (agent-sync git-checks) → Dōdd Git checks.">
+<div class="map" role="img" aria-label="Agent integration pack: dodd packs install agent-integration --yes, the core's gate, then each contribution and where it shows: agent-sync (command) → dodd sync &lt;host&gt; and Dōdd Git checks.">
 <svg class="wires" viewBox="0 0 1180 240" aria-hidden="true">
 <defs>
 <marker id="arrow" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1 5 3 1 5"/></marker>
 <marker id="arrow-loop" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1 5 3 1 5"/></marker>
 </defs>
-<path d="M230 120H296" marker-end="url(#arrow)"/>
-<path d="M500 120H521Q533 120 533 108V94Q533 82 545 82H566" marker-end="url(#arrow)"/>
-<path d="M790 82H856" marker-end="url(#arrow)"/>
-<path d="M500 120H521Q533 120 533 132V146Q533 158 545 158H566" marker-end="url(#arrow)"/>
-<path d="M790 158H856" marker-end="url(#arrow)"/>
-<path class="signal" d="M230 120H296"/>
-<path class="signal" d="M500 120H521Q533 120 533 108V94Q533 82 545 82H566"/>
-<path class="signal" d="M790 82H856"/>
+<path d="M260 120H296" marker-end="url(#arrow)"/>
+<path d="M500 120H566" marker-end="url(#arrow)"/>
+<path d="M790 120H811Q823 120 823 108V94Q823 82 835 82H856" marker-end="url(#arrow)"/>
+<path d="M790 120H811Q823 120 823 132V146Q823 158 835 158H856" marker-end="url(#arrow)"/>
+<path class="signal" d="M260 120H296"/>
+<path class="signal" d="M500 120H566"/>
+<path class="signal" d="M790 120H811Q823 120 823 108V94Q823 82 835 82H856"/>
 </svg>
 
 
-<div class="node" style="left:130px;top:120px;width:200px">
+<div class="node" style="left:142px;top:120px;width:236px">
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 6 6-6 6m9 0h7"/></svg><div><b>Install the pack</b><span>dodd packs install
-agent-integration</span></div>
+agent-integration --yes</span></div>
 </div>
 <div class="node" style="left:400px;top:120px;width:200px">
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6Z"/><path d="m9 12 2 2 4-4"/></svg><div><b>Agent integration pack</b><span>gated on host.core
 and platforms</span></div>
 </div>
-<div class="node" style="left:680px;top:82px;width:220px">
+<div class="node" style="left:680px;top:120px;width:220px">
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 6 6-6 6m9 0h7"/></svg><div><b>agent-sync</b><span>command</span></div>
 </div>
 <div class="node done" style="left:990px;top:82px;width:260px">
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4m-4 5a8 8 0 0 0 14.9 3m1.1 4v-4h-4"/></svg><div><b>dodd sync &lt;host&gt;</b><span>claude-code · codex · antigravity</span></div>
 </div>
-<div class="node" style="left:680px;top:158px;width:220px">
-  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6Z"/><path d="m9 12 2 2 4-4"/></svg><div><b>git-checks</b><span>agent-sync git-checks</span></div>
-</div>
 <div class="node" style="left:990px;top:158px;width:260px">
-  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="7" r="2.5"/><path d="M6 7.5v9M18 9.5c0 4-6 3.5-10.5 7"/></svg><div><b>Dōdd Git checks</b><span>workspace; opt-in per repository</span></div>
+  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="7" r="2.5"/><path d="M6 7.5v9M18 9.5c0 4-6 3.5-10.5 7"/></svg><div><b>Dōdd Git checks</b><span>agent-sync git-checks: workspace;
+opt-in per repository</span></div>
 </div>
 </div>
 </div>
