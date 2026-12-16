@@ -1,8 +1,8 @@
 name: CI
 
 # GitHub-hosted runners only. The pack runs against the Dodd core: each run checks out the
-# core at the tag this release is tested against (v0.60.0, the whole of host.core), installs
-# it and runs the pack's checks with DODD_CORE_ROOT set. The pack has no dependencies of its
+# core at each tag this release is tested against (every tag of host.core: v0.60.0 and v0.61.0),
+# installs it and runs the pack's checks with DODD_CORE_ROOT set. The pack has no dependencies of its
 # own. The core is public: its checkout needs no key.
 
 on:
@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       core-ref:
-        description: "Core branch, tag or commit to test against (default: v0.60.0)"
+        description: "Core branch, tag or commit to test against (default: the matrix)"
         required: false
 
 permissions:
@@ -56,12 +56,13 @@ jobs:
           fi
 
   checks:
-    name: Checks (${{ matrix.os }}, Node ${{ matrix.node }})
+    name: Checks (${{ matrix.os }}, Node ${{ matrix.node }}, core ${{ inputs.core-ref || matrix.core-ref }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
         node: [24, 26]
+        core-ref: [v0.60.0, v0.61.0]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
@@ -79,7 +80,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Dodd-Zone/dodd
-          ref: ${{ inputs.core-ref || 'v0.60.0' }}
+          ref: ${{ inputs.core-ref || matrix.core-ref }}
           path: core
           persist-credentials: false
       - uses: pnpm/action-setup@v4
