@@ -56,7 +56,7 @@ jobs:
           fi
 
   checks:
-    name: Checks (${{ matrix.os }}, Node ${{ matrix.node }}, core ${{ matrix.core-ref }})
+    name: Checks (${{ matrix.os }}, Node ${{ matrix.node }}, core ${{ inputs.core-ref || matrix.core-ref }})
     strategy:
       fail-fast: false
       matrix:
