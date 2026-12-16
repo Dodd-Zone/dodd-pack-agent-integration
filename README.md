@@ -9,7 +9,7 @@ Node.js 24 or newer and a Dodd core in `>=0.60.0 <0.62.0` (`dodd.pack.yaml` `hos
 ## Install
 
 1. Clone this repository beside the workspace (for example `../packages/dodd-pack-agent-integration`:
-   `git clone https://github.com/Dodd-Zone/dodd-pack-agent-integration.git`) and check out the release tag `v0.2.0`.
+   `git clone https://github.com/Dodd-Zone/dodd-pack-agent-integration.git`) and check out the release tag `v0.2.1`.
 2. Add its `modules` folder to the workspace's `dodd.config.yaml`:
 
    ```yaml
