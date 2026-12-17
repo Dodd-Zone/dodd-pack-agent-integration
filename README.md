@@ -2,22 +2,16 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
-  <img src="docs/assets/banner-light.svg" width="100%" alt="Dōdd Agent integration pack: set up Claude Code, Codex and Antigravity for your workspace, and put them back. Install with dodd packs install agent-integration.">
+  <img src="docs/assets/banner-light.svg" width="100%" alt="Dōdd Agent integration pack. Connect Claude Code, Codex and Antigravity.">
 </picture>
 
 <p>
-  <a href="https://github.com/Dodd-Zone/dodd"><b>Dōdd core</b></a> ·
-  <a href="#install"><b>Install</b></a> ·
+  <a href="https://dodd.zone/"><b>Website</b></a> ·
+  <a href="#install"><b>Setup</b></a> ·
   <a href="docs/agent-integration.md"><b>Docs</b></a> ·
   <a href="https://github.com/Dodd-Zone/dodd-pack-agent-integration/tags"><b>Releases</b></a> ·
-  <a href="CHANGELOG.md"><b>Changelog</b></a> ·
-  <a href="https://dodd.zone"><b>Website</b></a>
+  <a href="CHANGELOG.md"><b>Changelog</b></a>
 </p>
-
-<a href="https://github.com/Dodd-Zone/dodd-pack-agent-integration/actions/workflows/ci.yml"><img alt="CI status" src="https://img.shields.io/github/actions/workflow/status/Dodd-Zone/dodd-pack-agent-integration/ci.yml?branch=main&style=flat-square&label=ci"></a>
-<a href="https://github.com/Dodd-Zone/dodd-pack-agent-integration/tags"><img alt="Latest release tag" src="https://img.shields.io/github/v/tag/Dodd-Zone/dodd-pack-agent-integration?sort=semver&style=flat-square&label=release"></a>
-<a href="dodd.pack.yaml"><img alt="Supports Dōdd core 0.60 and 0.61" src="https://img.shields.io/badge/core-%3E%3D0.60%20%3C0.62-5f6b69?style=flat-square"></a><!-- core range = host.core in dodd.pack.yaml: update this badge with the range -->
-<a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/Dodd-Zone/dodd-pack-agent-integration?style=flat-square"></a>
 
 </div>
 
@@ -61,13 +55,11 @@ project repository). See [docs/agent-integration.md](docs/agent-integration.md).
 ## Install
 
 > [!IMPORTANT]
-> You need Node.js 24 or newer and a Dōdd core in `>=0.60.0 <0.62.0` (`host.core` in
-> [`dodd.pack.yaml`](dodd.pack.yaml); tested on core 0.60.0 and on a 0.61 build before the 0.61.0 release). The
-> upper bound stays below 0.62 because the copied sync code imports core internals
-> (`x-core-internals`).
+> You need Node.js 24 or newer, Git, and a core compatible with `host.core` in
+> this pack’s [`dodd.pack.yaml`](dodd.pack.yaml).
 
-Pick it when `setup` offers the catalog packs (`--packs agent-integration`), or add it later. With
-the dashboard stopped:
+Choose Agent integration during setup (or pass `--packs agent-integration`). To add it later in a versions-layout
+install, stop the dashboard and run:
 
 ```bash
 dodd packs install agent-integration         # shows what it would install; changes nothing
@@ -85,8 +77,7 @@ own; it uses the core's.
 <br>
 
 1. Clone this repository beside the workspace (for example `../packages/dodd-pack-agent-integration`:
-   `git clone https://github.com/Dodd-Zone/dodd-pack-agent-integration.git`) and check out the release
-   tag `v0.2.1`.
+   `git clone https://github.com/Dodd-Zone/dodd-pack-agent-integration.git`) and check out a [release tag](https://github.com/Dodd-Zone/dodd-pack-agent-integration/tags) compatible with your core.
 2. Add its `modules` folder to the workspace's `dodd.config.yaml`:
 
    ```yaml
