@@ -13,7 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_MCP_PORT, mcpEndpointUrl } from "../core.mjs";
 import { catalogAllows, catalogForCore } from "../core.mjs";
-import { CORE_ROOT, fallbackHeldRoots, importCore } from "../core.mjs";
+import { CORE_ROOT, coreAtLeast, fallbackHeldRoots, importCore } from "../core.mjs";
 import { quoteCommandArg } from "./command-quote.mjs";
 
 const SCRIPT_CORE = CORE_ROOT;
@@ -291,7 +291,8 @@ export function buildAgyPluginFiles({
       "---",
       "trigger: glob",
       'globs: "**/content/**"',
-      'description: "Dodd content folder conventions and mission/initiative lifecycle"',
+      // As this core's own copy words it, or doctor would report the file as outdated.
+      `description: "Dodd content folder conventions and ${coreAtLeast("0.61.2", core) ? "mission" : "mission/initiative"} lifecycle"`,
       "---",
       "",
       body.trimStart(),

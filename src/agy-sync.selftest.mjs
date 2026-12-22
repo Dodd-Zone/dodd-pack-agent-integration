@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { FOLDER_NAMES, ORDINARY_PATHS, SCRIPT_FOLDER_NAMES, receivedArgs, runInSystemShell, writeArgvStub } from "./lib/command-shells.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -277,6 +277,18 @@ try {
       check("fallback: with a lock every pack is held", discoverPackRoots(ws, core, null).length === 0);
       fs.rmSync(path.join(base, "ws/dodd.packs.lock.json"));
     }
+  }
+
+  // The core's own copy writes the home while the pack is not used, and doctor compares the two.
+  {
+    const own = await import(pathToFileURL(path.join(CORE, "ops", "scripts", "lib", "agy-plugin.mjs")).href);
+    const { buildAgyPluginFiles } = await import("./lib/agy-plugin.mjs");
+    const workspace = path.join(tmp, "same-as-core");
+    fs.mkdirSync(path.join(workspace, ".claude", "rules"), { recursive: true });
+    fs.writeFileSync(path.join(workspace, ".claude", "rules", "content.md"), "---\npaths: content/**\n---\n\nA rule.\n");
+    const [mine, core] = [buildAgyPluginFiles, own.buildAgyPluginFiles].map((build) => build({ workspace, coreRoot: CORE }).files);
+    const differ = [...new Set([...mine.keys(), ...core.keys()])].filter((name) => mine.get(name) !== core.get(name));
+    check("every plugin file is the one this core writes", mine.has("rules/content.md") && differ.length === 0, differ.join(", "));
   }
 
   // How paths are quoted in the hook commands
