@@ -25,7 +25,7 @@ writes, so a Codex trust given to them stands.
 
 Paths and a wrapped status line command are quoted with the rules of core 0.65
 (`src/lib/command-quote.mjs`, a copy of the core's file). On an older core that differs from the
-core's built-in copy only for a folder with a special character in its name, such as `$`, a
+core's built-in copy only for a folder or a wrapped command with a special character, such as `$`, a
 backtick or two percent signs. One form depends on the core: before 0.65, `statusline.mjs` runs a
 wrapped command in `cmd.exe` on Windows, so there a command with `$` or a backtick keeps the
 double quotes in which Git Bash fills them in.
