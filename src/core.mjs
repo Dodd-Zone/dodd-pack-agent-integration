@@ -48,4 +48,7 @@ export const { formatShortStatus, recordRateLimits } = await importCore('ops/scr
 export const { isMainModule } = await importCore('packages/core-lib/src/is-main.mjs');
 export const { splitFrontmatter } = await importCore('packages/core-lib/src/frontmatter.mjs');
 export const { fallbackHeldRoots } = await importCore('packages/core-lib/src/pack-gate-fallback.mjs');
-export const { protectedBranches, repoOfUrl } = await importCore('plugins/dodd/hooks/git-guard-lib.mjs');
+const gitGuard = await importCore('plugins/dodd/hooks/git-guard-lib.mjs');
+export const { protectedBranches } = gitGuard;
+/** The repos a push to an address may reach, as this core's git guard reads it. Before core 0.65 that is repoOfUrl alone. */
+export const pushRepos = gitGuard.pushRepos ?? ((url) => [gitGuard.repoOfUrl(url)].filter(Boolean));

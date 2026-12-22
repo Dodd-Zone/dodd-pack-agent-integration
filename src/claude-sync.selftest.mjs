@@ -217,6 +217,11 @@ try {
 
   const stdioDesired = desiredClaudeMcp({ transport: "stdio", ws: path.join(tmp, "ws"), coreDir: path.join(tmp, "core") });
   check("desiredClaudeMcp: --stdio emits node launcher + DODD_HOME", stdioDesired.type === "stdio" && stdioDesired.command === "node" && stdioDesired.env.DODD_HOME === path.join(tmp, "ws"), stdioDesired);
+  const stdio = { transport: "stdio", ws: path.join(tmp, "ws"), coreDir: path.join(tmp, "core"), claudeJson: cj };
+  fs.writeFileSync(cj, JSON.stringify({ mcpServers: { dodd: { ...stdioDesired, env: { JARVIS_HOME: stdio.ws } } } }));
+  check("checkClaudeMcp: a stdio entry that names the workspace only in JARVIS_HOME is out of date", !checkClaudeMcp(stdio).configured);
+  fs.writeFileSync(cj, JSON.stringify({ mcpServers: { dodd: stdioDesired } }));
+  check("checkClaudeMcp: the stdio entry sync writes is configured", checkClaudeMcp(stdio).configured);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

@@ -206,7 +206,7 @@ function mcpEntriesMatch(current, desired) {
   }
   const args = Array.isArray(current.args) ? current.args : [];
   const desiredArgs = desired.args || [];
-  const home = current.env?.DODD_HOME || current.env?.JARVIS_HOME;
+  const home = current.env?.DODD_HOME;
   return (
     (!current.type || current.type === "stdio") &&
     current.command === desired.command &&
