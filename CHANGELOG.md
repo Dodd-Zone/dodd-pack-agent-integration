@@ -15,7 +15,7 @@ Agent-integration pack (`Dodd-Zone/dodd-pack-agent-integration`). Each release h
 
 ### Upgrade notes
 
-See `changelog/0.3.0.md` for the steps (Before, After, Optional, Verify).
+See `changelog/0.3.0.md` for the steps (Automatic, After, Optional, Verify).
 
 ## 0.2.1 (2026-12-16)
 
