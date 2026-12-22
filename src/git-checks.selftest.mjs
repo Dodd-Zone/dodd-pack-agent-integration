@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CORE_ROOT, importCore } from './core.mjs';
+import { CORE_ROOT, importCore, protectedBranches, pushRepos } from './core.mjs';
 import { protectedUpdates, secretFindings } from '../bin/git-check.mjs';
 import { MARK, applyGitChecks, planGitChecks } from './git-checks.mjs';
 import { EXTRA_SECRETS } from './secret-rules.mjs';
@@ -66,12 +66,13 @@ try {
   const found = secretFindings(diff, rules);
   check('secretFindings: a token shape in an added line is found, masked, with its file and line', found.length === 1 && found[0].file === 'conf.txt' && found[0].line === 2 && !found[0].shown.includes(TOKEN), JSON.stringify(found));
   check('secretFindings: a removed or unchanged line is not read', secretFindings(diff.replace(`+token`, `-token`), rules).length === 0);
-  const { protectedBranches, repoOfUrl } = await importCore('plugins/dodd/hooks/git-guard-lib.mjs');
   const list = protectedBranches({ env: { DODD_PROTECTED_BRANCHES: 'acme/widget:release' } });
   const sha = 'a'.repeat(40);
-  check('protectedUpdates: main of the core repository is protected', protectedUpdates(`refs/heads/main ${sha} refs/heads/main ${sha}`, 'git@github.com:Dodd-Zone/dodd.git', list, repoOfUrl).length === 1);
-  check('protectedUpdates: a DODD_PROTECTED_BRANCHES entry is protected; a feature branch and a tag are not', protectedUpdates(`refs/heads/x ${sha} refs/heads/release ${sha}`, 'https://github.com/acme/widget', list, repoOfUrl).length === 1
-    && protectedUpdates(`refs/heads/f ${sha} refs/heads/feature ${sha}\nrefs/tags/v1 ${sha} refs/tags/v1 ${sha}`, 'git@github.com:Dodd-Zone/dodd.git', list, repoOfUrl).length === 0);
+  const release = `refs/heads/x ${sha} refs/heads/release ${sha}`;
+  check('protectedUpdates: main of the core repository is protected', protectedUpdates(`refs/heads/main ${sha} refs/heads/main ${sha}`, 'git@github.com:Dodd-Zone/dodd.git', list, pushRepos).length === 1);
+  check('protectedUpdates: a DODD_PROTECTED_BRANCHES entry is protected; a feature branch and a tag are not', protectedUpdates(release, 'https://github.com/acme/widget', list, pushRepos).length === 1
+    && protectedUpdates(`refs/heads/f ${sha} refs/heads/feature ${sha}\nrefs/tags/v1 ${sha} refs/tags/v1 ${sha}`, 'git@github.com:Dodd-Zone/dodd.git', list, pushRepos).length === 0);
+  check("protectedUpdates: every core reads an address as its own git guard does", protectedUpdates(release, 'https://mirror.example/github.com/acme/widget.git', list, pushRepos).length === 1);
   const pp = spawnSync(process.execPath, [CHECKER, 'pre-push', 'origin', 'git@github.com:Dodd-Zone/dodd.git', '--ws', fx.ws], { input: `refs/heads/main ${sha} refs/heads/main ${sha}\n`, encoding: 'utf8', env });
   check('git-check pre-push refuses main of the core repository (exit 1, reason on stderr)', pp.status === 1 && /protected/.test(pp.stderr), pp.stdout + pp.stderr);
   const ppOff = spawnSync(process.execPath, [CHECKER, 'pre-push', 'origin', 'git@github.com:Dodd-Zone/dodd.git'], { input: `refs/heads/main ${sha} refs/heads/main ${sha}\n`, encoding: 'utf8', env: { ...env, DODD_GIT_CHECKS: '0' } });

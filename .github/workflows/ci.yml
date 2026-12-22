@@ -1,9 +1,9 @@
 name: CI
 
 # GitHub-hosted runners only. The pack runs against the Dodd core: each run checks out the
-# core at each tag this release is tested against (every tag of host.core: v0.60.0 and v0.61.0),
-# installs it and runs the pack's checks with DODD_CORE_ROOT set. The pack has no dependencies of its
-# own. The core is public: its checkout needs no key.
+# core at each tag this release is tested against (the first two and the newest minor of host.core:
+# v0.60.0, v0.61.0 and v0.65.0), installs it and runs the pack's checks with DODD_CORE_ROOT set.
+# The pack has no dependencies of its own. The core is public: its checkout needs no key.
 
 on:
   pull_request:
@@ -62,7 +62,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         node: [24, 26]
-        core-ref: [v0.60.0, v0.61.0]
+        core-ref: [v0.60.0, v0.61.0, v0.65.0]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:

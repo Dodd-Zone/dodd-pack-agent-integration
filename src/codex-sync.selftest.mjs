@@ -15,6 +15,8 @@ import { runCodexSync, withDoddHooks, hookStatus, CODEX_HOOKS, CODEX_HOOKS_V1 } 
 import { readTable, readTopLevel, replaceTable, setTopLevel, tableRange, tomlHeaders, splitLines } from './lib/codex-toml.mjs';
 import { buildAgentsMd, flattenImports, readHeader } from './lib/codex-agents-md.mjs';
 import { CORE_ROOT, importCore, inspectInstructionImports } from './core.mjs';
+import { FOLDER_NAMES, ORDINARY_PATHS, POWERSHELLS, SCRIPT_FOLDER_NAMES, receivedArgs, runAsCodex, writeArgvStub } from './lib/command-shells.mjs';
+import { restoreHooks } from './registrations.mjs';
 
 const CORE = CORE_ROOT;
 const SCRIPT = path.join(CORE, 'ops', 'scripts', 'codex-sync.mjs');
@@ -311,6 +313,54 @@ const piece = (res, name) => res.pieces.find((p) => p.piece === name);
   check('hooks: status names a changed definition, a moved group and a Dodd handler this core no longer writes', st2.changed.includes('Stop:stop') && st2.changed.includes('SessionStart:session-start') && st2.extra.includes('Interrupt:interrupt') && st2.missing.length === 0, JSON.stringify(st2));
   const cleaned = withDoddHooks(edited, { core, ws });
   check('hooks: sync drops a Dodd handler no longer written and the event it leaves empty', !cleaned.hooks.Interrupt && cleaned.hooks.SessionStart[0].hooks[0].command === 'echo mine');
+}
+
+// ------------------------------------------------------------ hooks piece: how paths are quoted in the commands
+{
+  const commandsOf = (doc) => Object.values(doc.hooks).flat().flatMap((g) => g.hooks).map((h) => h.command);
+  // Ordinary paths: what earlier versions wrote, byte for byte, or Codex would ask to trust every hook again.
+  const earlier = (p) => `"${p.split('"').join('\\"')}"`;
+  const changed = [];
+  // On Windows only its own form: path.join puts backslashes in the script path there.
+  for (const platform of process.platform === 'win32' ? ['win32'] : ['win32', 'darwin', 'linux']) {
+    const paths = platform === 'win32' ? [...ORDINARY_PATHS.win32, 'C:\\100% %TEMP%\\dodd', '\\\\server\\share\\dodd', 'D:\\'] : ORDINARY_PATHS.posix;
+    for (const p of paths) {
+      const core = p.startsWith('\\\\') || p === 'D:\\' ? paths[0] : p; // The core is read, and a test opens no network share or other drive.
+      const script = path.join(core, 'plugins', 'dodd', 'hooks', 'codex-hook.mjs');
+      const want = CODEX_HOOKS.map((h) => `node ${earlier(script)} ${h.mode} --ws ${earlier(p)}`).sort();
+      const got = commandsOf(withDoddHooks(null, { core, ws: p, platform })).sort();
+      if (JSON.stringify(got) !== JSON.stringify(want)) changed.push([platform, p, got[0]]);
+    }
+  }
+  check('hooks: ordinary paths are written as before', changed.length === 0, changed);
+
+  // Awkward ones: the shell Codex uses runs the commands, and the script says what it received.
+  const wrong = [];
+  const unknown = [];
+  const drive = path.parse(tmp).root;
+  const shells = process.platform === 'win32' ? POWERSHELLS : [undefined];
+  for (const [i, name] of FOLDER_NAMES.entries()) {
+    const core = path.join(tmp, 'quoted-cores', SCRIPT_FOLDER_NAMES[i % SCRIPT_FOLDER_NAMES.length]);
+    const script = writeArgvStub(path.join(core, 'plugins', 'dodd', 'hooks', 'codex-hook.mjs'));
+    for (const ws of i === 0 ? [drive, path.join(tmp, name)] : [path.join(tmp, name)]) {
+      const doc = withDoddHooks(null, { core, ws });
+      const st = hookStatus(doc, { core, ws });
+      if (st.current.length !== CODEX_HOOKS.length || st.missing.length || st.changed.length || st.extra.length) wrong.push({ name, st });
+      const spec = CODEX_HOOKS[i % CODEX_HOOKS.length];
+      for (const shell of shells) {
+        const r = runAsCodex(commandsOf(doc).find((c) => c.includes(` ${spec.mode} --ws `)), {}, shell);
+        if (JSON.stringify(receivedArgs(r)) !== JSON.stringify([spec.mode, '--ws', ws])) wrong.push({ name, ws, shell, out: r.stdout, err: r.stderr });
+      }
+      // The earlier form of the same hooks is still Dodd's: none counts as missing, sync replaces each and uninstall removes them.
+      const mine = { hooks: [{ type: 'command', command: 'echo mine' }] };
+      const old = { hooks: { SessionStart: [mine] } };
+      for (const h of CODEX_HOOKS) (old.hooks[h.event] ??= []).push({ hooks: [{ type: 'command', command: `node ${earlier(script)} ${h.mode} --ws ${earlier(ws)}`, timeout: h.timeout }] });
+      const seen = hookStatus(old, { core, ws });
+      if (seen.missing.length || seen.extra.length || commandsOf(withDoddHooks(old, { core, ws })).length !== CODEX_HOOKS.length + 1 || JSON.stringify(restoreHooks(old, [])) !== JSON.stringify({ hooks: { SessionStart: [mine] } })) unknown.push({ name, seen });
+    }
+  }
+  check('hooks: core and workspace folders with special characters, and a drive root, reach codex-hook.mjs unchanged and count as set', wrong.length === 0, wrong);
+  check('hooks: handlers in the earlier form are recognised, replaced and removed', unknown.length === 0, unknown);
 }
 
 // ------------------------------------------------------------ hooks piece through the CLI, on a temp Codex home

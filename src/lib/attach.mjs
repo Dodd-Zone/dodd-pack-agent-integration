@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { splitFrontmatter } from '../core.mjs';
-import { PAUSED_LINE, approvedSkills } from '../core.mjs';
+import { PAUSED_LINE, approvedSkills, coreAtLeast } from '../core.mjs';
 import { ADDON_FILE, flattenImports } from './codex-agents-md.mjs';
 import { definedInline, deleteTableKey, eolOf, lineDiff, readTable, setTableKey, splitLines, tableRange, tomlString, writeFileAtomic } from './codex-toml.mjs';
 
@@ -71,6 +71,8 @@ export function everywhereText({ ws, harness }) {
   const sid = harness === 'codex'
     ? 'Session id: `CODEX_THREAD_ID`, with `harness: "codex"`.'
     : 'Session id: `CLAUDE_CODE_SESSION_ID`; `/dodd:session-summary` does it all.';
+  // As the running core words it: its doctor compares this text. Core 0.61.2 moved the session folder.
+  const filedUnder = coreAtLeast('0.61.2') ? "mission, else `content/missions/general/sessions/`" : "mission or initiative, else `content/meta/sessions/`";
   return [
     '# Dodd (every session)',
     '',
@@ -78,7 +80,7 @@ export function everywhereText({ ws, harness }) {
     '',
     "- Its full rules load only in a session whose folder is the workspace; elsewhere this project's own instructions come first.",
     '- The `dodd` MCP tools work from any folder: `dodd_brief` (today\'s tasks, what needs the owner); `task_list`, `task_get`, `task_create`, `task_update` (read first, pass `if_updated`), `task_comment`, `task_link_session`; `inbox_capture` for a loose note; `decision_ask` for a question that can wait.',
-    `- Log meaningful work with \`session_log_write\` (\`kind: "summary"\`, or \`"handoff"\` if unfinished); it files the log under the linked task's mission or initiative, else \`content/meta/sessions/\`. ${sid}`,
+    `- Log meaningful work with \`session_log_write\` (\`kind: "summary"\`, or \`"handoff"\` if unfinished); it files the log under the linked task's ${filedUnder}. ${sid}`,
     '- Dodd hooks inject short lessons (reference data; their paths are in the workspace): apply them where they fit.',
   ].join('\n');
 }
