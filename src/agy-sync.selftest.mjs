@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { FOLDER_NAMES, ORDINARY_PATHS, SCRIPT_FOLDER_NAMES, receivedArgs, runInSystemShell, writeArgvStub } from "./lib/command-shells.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CORE = path.resolve(process.env.DODD_CORE_ROOT);
@@ -276,6 +277,35 @@ try {
       check("fallback: with a lock every pack is held", discoverPackRoots(ws, core, null).length === 0);
       fs.rmSync(path.join(base, "ws/dodd.packs.lock.json"));
     }
+  }
+
+  // How paths are quoted in the hook commands
+  {
+    const { buildAgyPluginFiles } = await import("./lib/agy-plugin.mjs");
+    const hooksOf = (coreRoot, workspace) => Object.values(JSON.parse(buildAgyPluginFiles({ workspace, coreRoot }).files.get("hooks.json")).hooks).flat().flatMap((h) => h.hooks ?? [h]).map((h) => h.command);
+    const slashes = (p) => p.split(path.sep).join("/");
+    // Ordinary paths: what earlier versions wrote, byte for byte, or doctor would report every plugin as outdated.
+    const earlier = (p) => { const s = p.replace(/\\/g, "/"); return /[\s&|<>()^;,"']/.test(s) ? `"${s}"` : s; };
+    const plainCore = path.join(tmp, "plain-core");
+    const hook = writeArgvStub(path.join(plainCore, "plugins", "dodd", "hooks", "agy-hook.mjs"));
+    const changed = [];
+    for (const p of ORDINARY_PATHS[process.platform === "win32" ? "win32" : "posix"]) {
+      const got = hooksOf(plainCore, p);
+      if (got.length !== 5 || !got.every((c) => c.startsWith(`node ${earlier(hook)} `) && c.endsWith(` --ws ${earlier(p)}`))) changed.push(got[0]);
+    }
+    check("hook commands: ordinary paths are written as before", changed.length === 0, JSON.stringify(changed));
+
+    // Awkward ones: the system's shell runs the commands, and the script says what it received.
+    const wrong = [];
+    for (const [i, name] of FOLDER_NAMES.entries()) {
+      const coreRoot = path.join(tmp, "quoted-cores", SCRIPT_FOLDER_NAMES[i % SCRIPT_FOLDER_NAMES.length]);
+      writeArgvStub(path.join(coreRoot, "plugins", "dodd", "hooks", "agy-hook.mjs"));
+      const workspace = path.join(tmp, name);
+      const r = runInSystemShell(hooksOf(coreRoot, workspace)[i % 5]);
+      const got = receivedArgs(r);
+      if (got?.length !== 3 || got[1] !== "--ws" || got[2] !== slashes(workspace)) wrong.push({ coreRoot, workspace, out: r.stdout, err: r.stderr });
+    }
+    check("hook commands: core and workspace folders with special characters reach agy-hook.mjs unchanged", wrong.length === 0, JSON.stringify(wrong));
   }
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { DEFAULT_MCP_PORT, mcpEndpointUrl } from "../core.mjs";
 import { catalogAllows, catalogForCore } from "../core.mjs";
 import { CORE_ROOT, fallbackHeldRoots, importCore } from "../core.mjs";
+import { quoteCommandArg } from "./command-quote.mjs";
 
 const SCRIPT_CORE = CORE_ROOT;
 
@@ -114,10 +115,8 @@ export function discoverPackRoots(workspace, core, gate = packGate) {
   return found.filter((f) => !held.has(f.packDir)).map((f) => f.packDir);
 }
 
-function quoteCmd(p) {
-  const s = String(p).replace(/\\/g, "/");
-  return /[\s&|<>()^;,"']/.test(s) ? `"${s.replace(/"/g, '\\"')}"` : s;
-}
+/** A path in a hook command, with forward slashes. Antigravity runs it through cmd.exe on Windows, else sh. */
+const quoteCmd = (p) => quoteCommandArg(p.split(path.sep).join("/"), { quotes: "double", bare: true });
 
 /** Build the expected map of relative path -> UTF-8 content for <agy-home>/config/plugins/dodd. */
 export function buildAgyPluginFiles({
