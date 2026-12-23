@@ -4,6 +4,19 @@ Agent-integration pack (`Dodd-Zone/dodd-pack-agent-integration`). Each release h
 
 ## Unreleased
 
+## 0.3.0 (2026-12-23)
+
+- **Changed:** Supports core 0.60 to 0.65, and quotes command arguments with the same rules as core 0.65.
+- **Security:** A manual CI run tests only a released core: core-ref must be a vX.Y.Z tag.
+- **Security:** Pin CI actions to reviewed commits so moving a version tag cannot change what runs.
+- **Changed:** The README is a landing page: banner, how-it-plugs-in diagram, install with dodd packs install, live status badges.
+- **Changed:** The README has a new banner with the green and platinum logo, and a version of it for phones.
+- **Changed:** The README shows its pictures in dark only, like the app.
+
+### Upgrade notes
+
+See `changelog/0.3.0.md` for the steps (Automatic, After, Optional, Verify).
+
 ## 0.2.1 (2026-12-16)
 
 - **Changed:** Supports core 0.61: `host.core` is now `>=0.60.0 <0.62.0` (was `>=0.60.0 <0.61.0`), so the pack stays active on core 0.60.x and 0.61.x. No code changed: of the core modules the pack imports, only `versions.mjs` changed, and the two functions the pack uses from it are unchanged.
