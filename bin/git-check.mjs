@@ -61,15 +61,16 @@ export function secretFindings(diff, rules) {
 }
 
 /** Protected-branch updates among pre-push stdin lines: [{ branch, repo, source }]. */
-export function protectedUpdates(stdin, url, list, repoOfUrl) {
-  const repo = repoOfUrl(url) ?? String(url ?? '').toLowerCase();
+export function protectedUpdates(stdin, url, list, pushRepos) {
+  const repos = pushRepos(url);
+  if (!repos.length) repos.push(String(url ?? '').toLowerCase()); // A local folder or another host, listed as it is written.
   const hits = [];
   for (const l of stdin.split('\n')) {
     const [, , remoteRef] = l.trim().split(/\s+/);
     const m = /^refs\/heads\/(.+)$/.exec(remoteRef ?? '');
     if (!m) continue;
-    const hit = list.find((p) => p.repo === repo && p.branch === m[1]);
-    if (hit) hits.push({ branch: m[1], repo, source: hit.source });
+    const hit = list.find((p) => repos.includes(p.repo) && p.branch === m[1]);
+    if (hit) hits.push({ branch: m[1], repo: hit.repo, source: hit.source });
   }
   return hits;
 }
@@ -103,7 +104,7 @@ async function main(argv) {
     let stdin = '';
     for await (const chunk of process.stdin) stdin += chunk;
     const list = core.protectedBranches({ home: ws ? path.resolve(ws) : undefined, env: process.env });
-    const hits = protectedUpdates(stdin, url, list, core.repoOfUrl);
+    const hits = protectedUpdates(stdin, url, list, core.pushRepos);
     if (!hits.length) return 0;
     for (const h of hits) say(`${h.branch} of ${h.repo} is protected (${h.source}).`);
     say('push refused. Push a branch and open a pull request instead.');

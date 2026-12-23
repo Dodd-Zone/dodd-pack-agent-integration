@@ -26,7 +26,8 @@ import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_MCP_PORT, isLocalDoddMcpUrl, mcpEndpointUrl } from "./core.mjs";
-import { CORE_ROOT, installPath } from "./core.mjs";
+import { CORE_ROOT, coreAtLeast, installPath } from "./core.mjs";
+import { quoteCommandArg } from "./lib/command-quote.mjs";
 import { resolveWriteTarget } from "./lib/codex-toml.mjs";
 import { applyAttach, attachPieceResult, isAttached, planAttach } from "./lib/attach.mjs";
 import { isMainModule } from "./core.mjs";
@@ -34,27 +35,45 @@ import { isMainModule } from "./core.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_CORE = installPath(CORE_ROOT);
 
-/** Quote a command argument safely for the target OS shell when it has spaces or metacharacters. */
+/**
+ * Quote an argument of the statusLine command, when it has more than plain path characters. Claude
+ * Code runs that command through a POSIX shell, on Windows Git Bash (PowerShell where Git Bash is
+ * missing): https://code.claude.com/docs/en/statusline#windows-configuration
+ */
 export function quoteShellArg(s, platform = process.platform) {
   const str = String(s);
-  if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(str)) return str;
-  if (platform === "win32") return `"${str.replace(/"/g, '\\"')}"`;
-  return `'${str.replace(/'/g, "'\\''")}'`;
+  return /^[A-Za-z0-9_./:@%+=,-]+$/.test(str) ? str : quoteCommandArg(str, { platform, shell: "bash" });
+}
+
+/**
+ * The existing command as the argument of --wrap. On Windows a core before 0.65 runs it in cmd.exe,
+ * which knows no $HOME and no backticks: there Git Bash has to fill them in before statusline.mjs
+ * starts, as it does inside double quotes.
+ */
+function quoteWrapped(command, coreDir, platform) {
+  if (platform !== "win32" || !/[$`]/.test(command) || coreAtLeast("0.65.0", coreDir)) return quoteShellArg(command, platform);
+  return `"${command.replace(/[\\"]/g, "\\$&")}"`;
 }
 
 export function statuslineScript(coreDir = DEFAULT_CORE) {
-  return path.join(coreDir, "ops", "scripts", "statusline.mjs").replace(/\\/g, "/");
+  return path.join(coreDir, "ops", "scripts", "statusline.mjs").split(path.sep).join("/");
 }
 
 export function isDoddStatusline(command) {
   return typeof command === "string" && /[/\\]ops[/\\]scripts[/\\]statusline\.mjs\b/.test(command);
 }
 
+/** Does the command run this core's statusline.mjs? Quoting can change how its path is spelled. */
+function runsStatusline(command, coreDir, platform) {
+  const script = statuslineScript(coreDir);
+  return isDoddStatusline(command) && (command.includes(script) || command.includes(quoteShellArg(script, platform)));
+}
+
 /** Build the statusLine command, wrapping `existingCmd` when one is already configured. */
 export function buildStatuslineCommand({ coreDir = DEFAULT_CORE, existingCmd = null, platform = process.platform } = {}) {
   const script = quoteShellArg(statuslineScript(coreDir), platform);
   if (existingCmd && !isDoddStatusline(existingCmd)) {
-    return `node ${script} --wrap ${quoteShellArg(existingCmd, platform)}`;
+    return `node ${script} --wrap ${quoteWrapped(existingCmd, coreDir, platform)}`;
   }
   return `node ${script}`;
 }
@@ -93,7 +112,7 @@ export function checkStatusline({ claudeDir, coreDir = DEFAULT_CORE, platform = 
   const expectedCmd = isDoddStatusline(currentCmd)
     ? currentCmd
     : buildStatuslineCommand({ coreDir, existingCmd: currentCmd, platform });
-  const configured = isDoddStatusline(currentCmd) && currentCmd.includes(statuslineScript(coreDir));
+  const configured = runsStatusline(currentCmd, coreDir, platform);
   const rlFile = path.join(claudeDir, "state", "rate-limits.json");
   let rlAgeMs = null;
   try {
@@ -129,7 +148,7 @@ export function planStatuslineChange({ claudeDir, coreDir = DEFAULT_CORE, platfo
   }
 
   const currentCmd = typeof before?.command === "string" ? before.command : null;
-  if (isDoddStatusline(currentCmd) && currentCmd.includes(statuslineScript(coreDir))) {
+  if (runsStatusline(currentCmd, coreDir, platform)) {
     return { action: "noop", reason: "already-configured", settingsPath, backupPath, before, after: before };
   }
   const cmd = buildStatuslineCommand({ coreDir, existingCmd: currentCmd, platform });
@@ -187,7 +206,7 @@ function mcpEntriesMatch(current, desired) {
   }
   const args = Array.isArray(current.args) ? current.args : [];
   const desiredArgs = desired.args || [];
-  const home = current.env?.DODD_HOME || current.env?.JARVIS_HOME;
+  const home = current.env?.DODD_HOME;
   return (
     (!current.type || current.type === "stdio") &&
     current.command === desired.command &&

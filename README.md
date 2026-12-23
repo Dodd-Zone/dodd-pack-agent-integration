@@ -1,8 +1,8 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
-  <img src="docs/assets/banner-light.svg" width="100%" alt="Dōdd Agent integration pack. Connect Claude Code, Codex and Antigravity.">
+  <source media="(max-width: 640px)" srcset="docs/assets/banner-phone-dark.svg">
+  <img src="docs/assets/banner-dark.svg" width="100%" alt="Dōdd Agent integration pack. Connect Claude Code, Codex and Antigravity.">
 </picture>
 
 <p>
@@ -91,10 +91,7 @@ own; it uses the core's.
 
 ## How it plugs in
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pack-dark.png">
-  <img src="docs/assets/pack-light.png" width="100%" alt="Agent integration pack: dodd packs install agent-integration --yes, the core's gate, then its one contribution, the agent-sync command, and where it shows: dodd sync for claude-code, codex and antigravity, and, through its git-checks subcommand, Dōdd's Git checks in the workspace and opted-in repositories.">
-</picture>
+<img src="docs/assets/pack-dark.png" width="100%" alt="Agent integration pack: dodd packs install agent-integration --yes, the core's gate, then its one contribution, the agent-sync command, and where it shows: dodd sync for claude-code, codex and antigravity, and, through its git-checks subcommand, Dōdd's Git checks in the workspace and opted-in repositories.">
 
 The pack has one contribution, the `agent-sync` command (`bin/agent-sync.mjs`). `dodd sync <host>`
 and the core's sync scripts hand their work to it while the pack is active. It reads and writes the
