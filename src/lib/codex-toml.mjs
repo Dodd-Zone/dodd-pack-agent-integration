@@ -248,7 +248,7 @@ export function readKeyValues(lines, from, to) {
       continue;
     }
     const v = parseValue(line, k.end + 1);
-    raw[k.path[0]] = [...(raw[k.path[0]] || []), lines[i]];
+    (raw[k.path[0]] ??= []).push(lines[i]);
     if (!v || !/^\s*(#.*)?$/.test(line.slice(v.end))) {
       unreadable.push(k.path.join('.'));
       continue;
