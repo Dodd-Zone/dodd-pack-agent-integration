@@ -4,6 +4,15 @@ Agent-integration pack (`Dodd-Zone/dodd-pack-agent-integration`). Each release h
 
 ## Unreleased
 
+## 0.3.1 (2026-12-24)
+
+- **Changed:** Support Dodd 0.66.x — host.core is >=0.60.0 <0.67.0. The minimum core version is unchanged.
+- **Changed:** `dodd sync codex` reads a large Codex config faster.
+
+### Upgrade notes
+
+None.
+
 ## 0.3.0 (2026-12-23)
 
 - **Changed:** Supports core 0.60 to 0.65, and quotes command arguments with the same rules as core 0.65.
