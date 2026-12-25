@@ -21,15 +21,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { AGY_RULE_CAP_BYTES, checkAgyPlugin, syncAgyPlugin } from "./lib/agy-plugin.mjs";
 import { buildAgentsMd, compareAgentsMd, perSource } from "./lib/codex-agents-md.mjs";
+import { writeFileAtomic } from "./lib/codex-toml.mjs";
+import { forReport } from "./lib/user-file.mjs";
 import { DEFAULT_MCP_PORT } from "./core.mjs";
 import { CORE_ROOT, installPath } from "./core.mjs";
-
-function writeFileAtomic(file, text) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, text, "utf8");
-  fs.renameSync(tmp, file);
-}
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_CORE = installPath(CORE_ROOT);
@@ -231,6 +226,7 @@ if (want.has("agents-md")) {
     report.issues.push({ piece: "agents-md", reason: "over-cap", detail });
   } else {
     const cmp = compareAgentsMd(agentsPath, built);
+    if (CHECK && cmp.detail) cmp.detail = forReport(cmp.detail);
     if (CHECK) {
       report.pieces.agentsMd = {
         file: agentsPath,
@@ -245,6 +241,10 @@ if (want.has("agents-md")) {
         report.ok = false;
         report.issues.push({ piece: "agents-md", reason: cmp.reason, detail: cmp.detail });
       }
+    } else if (cmp.reason === "unreadable") {
+      report.ok = false;
+      report.pieces.agentsMd = { file: agentsPath, status: "refused", reason: cmp.reason, detail: cmp.detail, bytes: built.bytes, cap, sources: built.sources };
+      report.issues.push({ piece: "agents-md", reason: cmp.reason, detail: cmp.detail });
     } else if ((cmp.reason === "not-generated" || cmp.reason === "hand-edited") && !FORCE) {
       report.ok = false;
       const detail =
@@ -263,7 +263,7 @@ if (want.has("agents-md")) {
       report.issues.push({ piece: "agents-md", reason: cmp.reason, detail });
     } else {
       const same = cmp.state === "ok";
-      if (!DRY && !same) writeFileAtomic(agentsPath, built.text);
+      if (!DRY && !same) writeFileAtomic(agentsPath, built.text, { shared: true });
       report.pieces.agentsMd = {
         file: agentsPath,
         status: same ? "in-sync" : DRY ? "would-write" : "updated",

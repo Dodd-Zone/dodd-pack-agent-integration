@@ -449,11 +449,27 @@ export function resolveWriteTarget(file) {
  * Write a file atomically (temp file, then rename), retrying a busy rename on Windows.
  * A symbolic link is followed and its target written, so the link stays a link.
  */
-export function writeFileAtomic(linkOrFile, data) {
+export function writeFileAtomic(linkOrFile, data, { shared = false, own = false } = {}) {
   const file = resolveWriteTarget(linkOrFile);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, data);
+  // A rewritten file keeps its rights. A new one is the user's alone, unless it is `shared`.
+  // A file of Dodd's `own` (a backup, a record) is always the user's alone.
+  let mode = null;
+  try {
+    mode = own ? 0o600 : fs.statSync(file).mode & 0o777;
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+  }
+  try {
+    fs.writeFileSync(tmp, data, { flag: 'wx', flush: true, ...(mode !== null || !shared ? { mode: 0o600 } : {}) });
+    // Some mounted folders refuse chmod: it is called only when the rights differ.
+    if (mode !== null && (fs.statSync(tmp).mode & 0o777) !== mode) fs.chmodSync(tmp, mode);
+  } catch (e) {
+    // A half-written copy can hold access data: it does not stay.
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
   for (let attempt = 0; ; attempt++) {
     try {
       fs.renameSync(tmp, file);

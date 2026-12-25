@@ -19,6 +19,7 @@ import { splitFrontmatter } from '../core.mjs';
 import { PAUSED_LINE, approvedSkills, coreAtLeast } from '../core.mjs';
 import { ADDON_FILE, flattenImports } from './codex-agents-md.mjs';
 import { definedInline, deleteTableKey, eolOf, lineDiff, readTable, setTableKey, splitLines, tableRange, tomlString, writeFileAtomic } from './codex-toml.mjs';
+import { assertUnchanged, readUserJson, readUserText, UserFileError, forReport } from './user-file.mjs';
 
 /** Bumped when the block's format changes. */
 export const ATTACH_VERSION = 1;
@@ -38,7 +39,7 @@ export const HARNESSES = {
 const lf = (s) => String(s ?? '').replace(/\r\n/g, '\n');
 const read = (file) => {
   try {
-    return fs.readFileSync(file, 'utf8');
+    return fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
   } catch {
     return null;
   }
@@ -176,14 +177,10 @@ export function blockOf(text) {
 /** What the workspace's Claude settings ask for in every session. */
 export function desiredClaudeSettings(ws) {
   const file = path.join(ws, '.claude', 'settings.json');
-  let src = {};
-  const text = read(file);
-  if (text !== null) {
-    try {
-      src = JSON.parse(text);
-    } catch (e) {
-      throw new Error(`${file} is not valid JSON (${e.message.split('\n')[0]})`);
-    }
+  // Only a missing file counts as empty, or a sync would take its entries out of the user's home.
+  const src = readUserJson(file).value ?? {};
+  for (const key of ['env', 'enabledPlugins', 'extraKnownMarketplaces']) {
+    if (src[key] !== undefined && !isObj(src[key])) throw new UserFileError(`"${key}" in ${file} is no object, so nothing was changed. Repair it, then run this again`);
   }
   const pick = (v, keep = () => true) => Object.fromEntries(Object.entries(isObj(v) ? v : {}).filter(([k, x]) => keep(k, x)));
   return {
@@ -197,26 +194,25 @@ export function desiredClaudeSettings(ws) {
 
 /** The shell environment the workspace's .codex/config.toml sets. */
 export function desiredCodexEnv(ws) {
-  const text = read(path.join(ws, '.codex', 'config.toml')) ?? '';
+  const text = readUserText(path.join(ws, '.codex', 'config.toml')).text ?? '';
   const t = readTable(text, ENV_TABLE);
   return Object.fromEntries(Object.entries(t.values).filter(([, v]) => typeof v === 'string'));
 }
 
 function planClaudeSettings(home, desired, recorded, detach) {
   const file = path.join(home, 'settings.json');
-  const text = read(file);
-  let cur = {};
-  if (text !== null && text.trim()) {
-    try {
-      cur = JSON.parse(text);
-    } catch (e) {
-      return { fail: `${file} is not valid JSON (${e.message.split('\n')[0]}); fix it and rerun` };
-    }
+  let was;
+  try {
+    was = readUserJson(file);
+  } catch (e) {
+    return { fail: e.message, kind: 'file' };
   }
+  const cur = was.value ?? {};
   const next = JSON.parse(JSON.stringify(cur));
   const changes = [];
   const record = {};
   for (const group of ['env', 'enabledPlugins', 'extraKnownMarketplaces']) {
+    if (cur[group] !== undefined && !isObj(cur[group])) return { fail: `"${group}" in ${file} is no object, so nothing was changed in it. Repair it, then run this again`, kind: 'file' };
     const want = detach ? {} : desired[group];
     const had = isObj(recorded?.[group]) ? recorded[group] : {};
     if (!isObj(next[group])) next[group] = {};
@@ -243,12 +239,18 @@ function planClaudeSettings(home, desired, recorded, detach) {
     if (Object.keys(kept).length) record[group] = kept;
   }
   const after = `${JSON.stringify(next, null, 2)}\n`;
-  return { file, changes, record, write: changes.length ? after : null };
+  return { file, changes, record, raw: was.raw, write: changes.length ? after : null };
 }
 
 function planCodexEnv(home, desired, recorded, detach) {
   const file = path.join(home, 'config.toml');
-  const text = read(file) ?? '';
+  let was;
+  try {
+    was = readUserText(file);
+  } catch (e) {
+    return { fail: e.message, kind: 'file' };
+  }
+  const text = was.text ?? '';
   if (text && definedInline(text, ['shell_environment_policy'], 'set') && !tableRange(splitLines(text), ENV_TABLE)) {
     return { fail: `shell_environment_policy.set is defined inline or with dotted keys in ${file}; make it a [shell_environment_policy.set] table and rerun` };
   }
@@ -267,7 +269,7 @@ function planCodexEnv(home, desired, recorded, detach) {
     changes.push(`[shell_environment_policy.set] ${k}: remove`);
     next = deleteTableKey(next, ENV_TABLE, k);
   }
-  return { file, changes, record: Object.keys(want).length ? { env: want } : {}, write: changes.length ? next : null };
+  return { file, changes, record: Object.keys(want).length ? { env: want } : {}, raw: was.raw, write: changes.length ? was.bom + next : null };
 }
 
 // ---------------------------------------------------------------- skills
@@ -455,9 +457,22 @@ export function planAttach(opts) {
     return { ...base, fail: `${home} is attached to another workspace (${recorded.workspace}); detach it from there first` };
   }
 
+  // A damaged record is not "nothing to take back": a detach would leave Dodd's entries and remove it.
+  try {
+    readUserJson(path.join(home, STATE_FILE));
+  } catch (e) {
+    return { ...base, fail: e.message };
+  }
+
   // 1. The block in the instructions file.
   const instr = path.join(home, h.instructions);
-  const current = read(instr) ?? '';
+  let own;
+  try {
+    own = readUserText(instr);
+  } catch (e) {
+    return { ...base, fail: e.message, kind: 'file' };
+  }
+  const current = own.text ?? '';
   let block;
   let nextInstr;
   try {
@@ -475,7 +490,7 @@ export function planAttach(opts) {
       state: 'change',
       detail,
       diff: lineDiff(was ?? '', detach ? '' : lf(block.text), { context: 2 }),
-      apply: () => writeFileAtomic(instr, nextInstr),
+      apply: () => { assertUnchanged(instr, own.raw); writeFileAtomic(instr, own.bom + nextInstr); },
     });
   }
 
@@ -486,12 +501,12 @@ export function planAttach(opts) {
       ? planClaudeSettings(home, detach ? {} : desiredClaudeSettings(ws), recorded?.settings, detach)
       : planCodexEnv(home, detach ? {} : desiredCodexEnv(ws), recorded?.settings, detach);
   } catch (e) {
-    return { ...base, fail: e.message };
+    return { ...base, fail: e.message, kind: e.name === 'UserFileError' ? 'file' : undefined };
   }
-  if (settings.fail) return { ...base, fail: settings.fail };
+  if (settings.fail) return { ...base, fail: settings.fail, kind: settings.kind };
   const sname = path.basename(settings.file);
   if (!settings.changes.length) base.steps.push({ what: sname, state: 'ok', detail: `managed keys current in ${settings.file}` });
-  else base.steps.push({ what: sname, state: 'change', detail: `${settings.changes.length} managed key(s) in ${settings.file}`, diff: settings.changes.map((c) => `~ ${c}`), apply: () => writeFileAtomic(settings.file, settings.write) });
+  else base.steps.push({ what: sname, state: 'change', detail: `${settings.changes.length} managed key(s) in ${settings.file}`, diff: settings.changes.map((c) => `~ ${c}`), apply: () => { assertUnchanged(settings.file, settings.raw); writeFileAtomic(settings.file, settings.write); } });
 
   // 3. Skill links.
   // An explicit --skill-links on|off is remembered, so a later plain run keeps that choice.
@@ -525,7 +540,7 @@ export function planAttach(opts) {
       what: STATE_FILE,
       state: 'change',
       detail: detach ? `remove ${stateFile}` : `record what attach manages in ${stateFile}`,
-      apply: () => (detach ? fs.rmSync(stateFile, { force: true }) : writeFileAtomic(stateFile, nextState)),
+      apply: () => (detach ? fs.rmSync(stateFile, { force: true }) : writeFileAtomic(stateFile, nextState, { own: true })),
     });
   }
   return base;
@@ -546,7 +561,7 @@ export function applyAttach(plan) {
 
 /** Turn an attach plan (lib/attach.mjs) into a piece result for `mode`. Shared by claude-sync and codex-sync. */
 export function attachPieceResult(plan, mode, { piece = 'attach', fix } = {}) {
-  if (plan.fail) return { piece, state: 'fail', reason: 'refused', detail: plan.fail };
+  if (plan.fail) return { piece, state: 'fail', reason: 'refused', detail: mode === 'check' ? forReport(plan.fail) : plan.fail };
   const changes = plan.steps.filter((s) => s.state === 'change');
   const notes = [...plan.steps.filter((s) => s.state === 'skip').map((s) => `${s.what}: ${s.detail}`), ...plan.notes];
   const what = plan.steps.filter((s) => s.state !== 'skip').map((s) => s.what);

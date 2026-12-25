@@ -11,6 +11,9 @@
 //     ~/.claude itself unless --skill-links on).
 //     --detach removes exactly what attach added.
 //
+// A settings file that is there but can't be read or understood is never written: it is named at the
+// end, the other files are still synced, and the exit code is 1 (lib/user-file.mjs).
+//
 // The config dir is --claude-config-dir (or --claude-dir), else CLAUDE_CONFIG_DIR, else ~/.claude.
 //
 // Usage:
@@ -28,8 +31,9 @@ import { fileURLToPath } from "node:url";
 import { DEFAULT_MCP_PORT, isLocalDoddMcpUrl, mcpEndpointUrl } from "./core.mjs";
 import { CORE_ROOT, coreAtLeast, installPath } from "./core.mjs";
 import { quoteCommandArg } from "./lib/command-quote.mjs";
-import { resolveWriteTarget } from "./lib/codex-toml.mjs";
+import { writeFileAtomic } from "./lib/codex-toml.mjs";
 import { applyAttach, attachPieceResult, isAttached, planAttach } from "./lib/attach.mjs";
+import { assertUnchanged, isObject, readUserJson, userFileTrouble } from "./lib/user-file.mjs";
 import { isMainModule } from "./core.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -78,31 +82,17 @@ export function buildStatuslineCommand({ coreDir = DEFAULT_CORE, existingCmd = n
   return `node ${script}`;
 }
 
+/** For looking only (--check, doctor). What is written is read with readUserJson, which never takes a damaged file for an empty one. */
 function readJson(file) {
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
+    return JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
   } catch {
     return null;
   }
 }
 
-/** Write JSON atomically; a symbolic link is followed, so it stays a link (resolveWriteTarget). */
-function writeAtomic(linkOrFile, data) {
-  const file = resolveWriteTarget(linkOrFile);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n");
-  try {
-    fs.renameSync(tmp, file);
-  } catch (e) {
-    try {
-      fs.rmSync(tmp, { force: true });
-    } catch {
-      // ignore
-    }
-    throw e;
-  }
-}
+/** Write JSON; links and rights as writeFileAtomic keeps them. */
+const writeAtomic = (file, data, options) => writeFileAtomic(file, JSON.stringify(data, null, 2) + "\n", options);
 
 export function checkStatusline({ claudeDir, coreDir = DEFAULT_CORE, platform = process.platform } = {}) {
   const settingsPath = path.join(claudeDir, "settings.json");
@@ -122,9 +112,11 @@ export function checkStatusline({ claudeDir, coreDir = DEFAULT_CORE, platform = 
   } catch {
     rlAgeMs = null;
   }
+  const problem = userFileTrouble(settingsPath);
   return {
     settingsPath,
-    configured,
+    problem,
+    configured: configured && !problem,
     current,
     expectedCommand: expectedCmd,
     rateLimitsFile: rlFile,
@@ -135,16 +127,17 @@ export function checkStatusline({ claudeDir, coreDir = DEFAULT_CORE, platform = 
 export function planStatuslineChange({ claudeDir, coreDir = DEFAULT_CORE, platform = process.platform, undo = false } = {}) {
   const settingsPath = path.join(claudeDir, "settings.json");
   const backupPath = path.join(claudeDir, "state", "statusline-backup.json");
-  const settings = readJson(settingsPath) ?? {};
+  const { value, raw } = readUserJson(settingsPath);
+  const settings = value ?? {};
   const before = settings.statusLine ?? null;
 
   if (undo) {
-    const backup = readJson(backupPath);
+    const backup = readUserJson(backupPath).value;
     if (!isDoddStatusline(before?.command) && !backup) {
       return { action: "noop", reason: "not-configured", settingsPath, backupPath, before, after: before };
     }
     const after = backup && "hadStatusLine" in backup ? (backup.hadStatusLine ? backup.statusLine : null) : null;
-    return { action: "undo", settingsPath, backupPath, before, after, settings };
+    return { action: "undo", settingsPath, backupPath, before, after, settings, raw };
   }
 
   const currentCmd = typeof before?.command === "string" ? before.command : null;
@@ -153,29 +146,33 @@ export function planStatuslineChange({ claudeDir, coreDir = DEFAULT_CORE, platfo
   }
   const cmd = buildStatuslineCommand({ coreDir, existingCmd: currentCmd, platform });
   const after = { ...(before && typeof before === "object" ? before : {}), type: "command", command: cmd };
-  return { action: "update", settingsPath, backupPath, before, after, settings };
+  return { action: "update", settingsPath, backupPath, before, after, settings, raw };
 }
 
 export function applyStatuslinePlan(plan) {
   if (plan.action === "noop") return false;
+  assertUnchanged(plan.settingsPath, plan.raw);
   const next = { ...plan.settings };
   if (plan.action === "update") {
     writeAtomic(plan.backupPath, {
       savedAt: new Date().toISOString(),
       hadStatusLine: plan.before !== null,
       statusLine: plan.before,
-    });
+    }, { own: true });
     next.statusLine = plan.after;
   } else if (plan.action === "undo") {
     if (plan.after) next.statusLine = plan.after;
     else delete next.statusLine;
+  }
+  writeAtomic(plan.settingsPath, next);
+  // Only now: an undo whose write fails can be run again.
+  if (plan.action === "undo") {
     try {
       fs.rmSync(plan.backupPath, { force: true });
     } catch {
       // ignore
     }
   }
-  writeAtomic(plan.settingsPath, next);
   return true;
 }
 
@@ -262,10 +259,12 @@ export function checkClaudeMcp({
   const cfg = readJson(jsonPath);
   const current = cfg?.mcpServers?.dodd ?? null;
   const desired = desiredClaudeMcp({ transport, ws, coreDir, port, env });
-  const configured = mcpEntriesMatch(current, desired);
+  const problem = userFileTrouble(jsonPath);
+  const configured = !problem && mcpEntriesMatch(current, desired);
   const legacyStdio = Boolean(current && typeof current === "object" && !isLocalDoddMcpUrl(current.url) && (current.command || current.env?.DODD_HOME || current.env?.JARVIS_HOME));
   return {
     claudeJsonPath: jsonPath,
+    problem,
     exists: cfg !== null,
     configured,
     transport: transport === "stdio" ? "stdio" : "http",
@@ -290,27 +289,30 @@ export function planClaudeMcpChange({
   const resolvedDir = path.resolve(claudeDir || env.CLAUDE_CONFIG_DIR || path.join(home, ".claude"));
   const claudeJsonPath = claudeJsonPathFor({ claudeJson, claudeDir, env, home });
   const backupPath = path.join(resolvedDir, "state", "claude-mcp-backup.json");
-  const config = readJson(claudeJsonPath) ?? {};
+  const { value, raw } = readUserJson(claudeJsonPath);
+  const config = value ?? {};
+  if (config.mcpServers !== undefined && !isObject(config.mcpServers)) throw new Error(`"mcpServers" in ${claudeJsonPath} is no object, so nothing was changed in it. Repair it, then run this again`);
   const before = config?.mcpServers?.dodd ?? null;
 
   if (undo) {
-    const backup = readJson(backupPath);
+    const backup = readUserJson(backupPath).value;
     if (!before && !backup) {
       return { action: "noop", reason: "not-configured", claudeJsonPath, backupPath, before, after: before };
     }
     const after = backup && "hadDodd" in backup ? (backup.hadDodd ? backup.dodd : null) : null;
-    return { action: "undo", claudeJsonPath, backupPath, before, after, config };
+    return { action: "undo", claudeJsonPath, backupPath, before, after, config, raw };
   }
 
   const desired = desiredClaudeMcp({ transport, ws, coreDir, port, env });
   if (mcpEntriesMatch(before, desired)) {
     return { action: "noop", reason: "already-configured", claudeJsonPath, backupPath, before, after: before };
   }
-  return { action: "update", claudeJsonPath, backupPath, before, after: desired, config, transport: desired.type };
+  return { action: "update", claudeJsonPath, backupPath, before, after: desired, config, raw, transport: desired.type };
 }
 
 export function applyClaudeMcpPlan(plan) {
   if (plan.action === "noop") return false;
+  assertUnchanged(plan.claudeJsonPath, plan.raw);
   const next = { ...(plan.config && typeof plan.config === "object" ? plan.config : {}) };
   const mcpServers = { ...(next.mcpServers && typeof next.mcpServers === "object" ? next.mcpServers : {}) };
   if (plan.action === "update") {
@@ -318,20 +320,22 @@ export function applyClaudeMcpPlan(plan) {
       savedAt: new Date().toISOString(),
       hadDodd: plan.before !== null,
       dodd: plan.before,
-    });
+    }, { own: true });
     mcpServers.dodd = plan.after;
     next.mcpServers = mcpServers;
   } else if (plan.action === "undo") {
     if (plan.after) mcpServers.dodd = plan.after;
     else delete mcpServers.dodd;
     next.mcpServers = mcpServers;
+  }
+  writeAtomic(plan.claudeJsonPath, next);
+  if (plan.action === "undo") {
     try {
       fs.rmSync(plan.backupPath, { force: true });
     } catch {
       // ignore
     }
   }
-  writeAtomic(plan.claudeJsonPath, next);
   return true;
 }
 
@@ -419,6 +423,8 @@ async function main() {
   const doAttach = !undo && (detach || only === "attach" || (!only && (wantAttach || isAttached("claude-code", claudeDir))));
   if (doAttach && !ws) throw new Error("attach needs the workspace: --ws <workspace> (or DODD_HOME)");
   if (doAttach && !fs.existsSync(path.join(ws, "content"))) throw new Error(`${path.resolve(ws)} has no content/ folder; is it a workspace?`);
+  // A damaged record says nothing about whose home this is: nothing in it is written.
+  if (!argv.includes("--check")) readUserJson(path.join(claudeDir, "dodd-attach.json"));
   const attachPlan = doAttach ? planAttach({ harness: "claude-code", ws, home: claudeDir, detach, skillLinks }) : null;
 
   if (argv.includes("--check")) {
@@ -430,8 +436,10 @@ async function main() {
       const out = only === "statusline" ? sl : only === "mcp" ? mcp : only === "attach" ? at : { ok: okAll, statusline: sl, mcp, attach: at };
       process.stdout.write(JSON.stringify(out, null, 2) + "\n");
     } else {
-      if (sl) console.log(sl.configured ? `ok: statusLine configured (${sl.current.command})` : `missing: statusLine (run node ${path.join(coreDir, "ops", "scripts", "claude-sync.mjs")} --only statusline)`);
-      if (mcp) console.log(mcp.configured ? `ok: dodd MCP configured (${mcp.desired.url || mcp.desired.command})` : `drift: dodd MCP in ${mcp.claudeJsonPath} (run node ${path.join(coreDir, "ops", "scripts", "claude-sync.mjs")} --only mcp)`);
+      if (sl?.problem) console.log(sl.problem);
+      else if (sl) console.log(sl.configured ? `ok: statusLine configured (${sl.current.command})` : `missing: statusLine (run node ${path.join(coreDir, "ops", "scripts", "claude-sync.mjs")} --only statusline)`);
+      if (mcp?.problem) console.log(mcp.problem);
+      else if (mcp) console.log(mcp.configured ? `ok: dodd MCP configured (${mcp.desired.url || mcp.desired.command})` : `drift: dodd MCP in ${mcp.claudeJsonPath} (run node ${path.join(coreDir, "ops", "scripts", "claude-sync.mjs")} --only mcp)`);
       if (at) {
         console.log(`${at.state === "ok" ? "ok" : at.state}: attach: ${at.detail}`);
         for (const n of at.notes || []) console.log(`  note: ${n}`);
@@ -441,15 +449,37 @@ async function main() {
     return;
   }
 
-  const slPlan = doStatusline ? planStatuslineChange({ claudeDir, coreDir, undo }) : null;
-  const mcpPlan = doMcp ? planClaudeMcpChange({ claudeJson, claudeDir, coreDir, ws, transport, port, undo }) : null;
-  if (attachPlan?.fail) throw new Error(`attach: ${attachPlan.fail}`);
+  // A file that has to be left alone doesn't stop the rest; it is named at the end, and the run isn't done.
+  const left = [];
+  const attempt = (step) => {
+    try {
+      return step();
+    } catch (e) {
+      left.push(e.message);
+      return null;
+    }
+  };
+  const report = () => {
+    if (!left.length) return;
+    console.error(`\nNot done:\n${left.map((m) => `  ${m}`).join("\n")}`);
+    process.exitCode = 1;
+  };
+  const slPlan = doStatusline ? attempt(() => planStatuslineChange({ claudeDir, coreDir, undo })) : null;
+  const mcpPlan = doMcp ? attempt(() => planClaudeMcpChange({ claudeJson, claudeDir, coreDir, ws, transport, port, undo })) : null;
+  // Only a damaged file lets the others go on: any other refusal of attach stops the run before a write.
+  if (attachPlan?.fail) {
+    if (attachPlan.kind !== "file") throw new Error(attachPlan.fail);
+    left.push(`attach: ${attachPlan.fail}`);
+  }
+  // An undo is one step back: with one file it can't read, it writes none.
+  if (undo && left.length) throw new Error(left.join("\n"));
   const attachChanges = attachPlan ? attachPlan.steps.filter((s) => s.state === "change") : [];
   const attachItem = attachChanges.length
     ? {
         kind: "attach",
         plan: { home: claudeDir, lines: attachChanges.flatMap((s) => [`  ${s.detail}`, ...(s.diff || []).map((l) => `      ${l}`)]) },
-        apply: () => applyAttach(attachPlan),
+        // Planned again: the statusline, in the same settings.json, may just have been written.
+        apply: () => applyAttach(planAttach({ harness: "claude-code", ws, home: claudeDir, detach, skillLinks })),
         diff: formatAttach,
         target: `${claudeDir} (${detach ? "detached" : "attached"}; ${detach ? "attach again with --attach" : "remove with --detach"})`,
       }
@@ -464,8 +494,9 @@ async function main() {
   if (active.length === 0) {
     if (slPlan?.action === "noop") console.log(slPlan.reason === "already-configured" ? `ok: ${slPlan.settingsPath} already runs Dodd statusline.mjs` : "statusline: nothing to undo");
     if (mcpPlan?.action === "noop") console.log(mcpPlan.reason === "already-configured" ? `ok: ${mcpPlan.claudeJsonPath} already has matching dodd MCP` : "mcp: nothing to undo");
-    if (attachPlan) console.log(detach ? `ok: ${claudeDir} is not attached` : `ok: ${claudeDir} is attached to ${path.resolve(ws)} and current`);
+    if (attachPlan && !attachPlan.fail) console.log(detach ? `ok: ${claudeDir} is not attached` : `ok: ${claudeDir} is attached to ${path.resolve(ws)} and current`);
     for (const n of attachNotes) console.log(`  note: ${n}`);
+    report();
     return;
   }
 
@@ -473,21 +504,24 @@ async function main() {
   for (const n of attachNotes) console.log(`  note: ${n}`);
   if (dryRun) {
     console.log("\ndry run: nothing written.");
+    report();
     return;
   }
   if (!argv.includes("--yes")) {
     const ok = await askConfirm("\nApply this change? [y/N] ");
     if (!ok) {
       console.log("aborted; nothing written.");
+      report();
       return;
     }
   }
   for (const item of active) {
-    item.apply(item.plan);
+    if (attempt(() => item.apply(item.plan)) === null) continue;
     const target = item.target || item.plan.settingsPath || item.plan.claudeJsonPath;
     console.log(item.target ? `updated ${target}` : undo ? `restored ${target}` : `updated ${target} (undo with --undo)`);
   }
   if (attachItem && !detach) console.log("Next: start a new Claude Code session in any folder; /memory lists the home CLAUDE.md, /plugin and /skills show the workspace's plugins and skills.");
+  report();
 }
 
 if (isMainModule(import.meta.url)) {
