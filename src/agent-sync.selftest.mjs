@@ -18,6 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CORE_ROOT, importCore } from './core.mjs';
+import { uninstall, withRecordsLock } from './registrations.mjs';
 
 const PACK = fileURLToPath(new URL('..', import.meta.url));
 const BIN = path.join(PACK, 'bin', 'agent-sync.mjs');
@@ -209,6 +210,85 @@ try {
     fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), statusLine: { type: 'command', command: '~/my-line.sh' } }));
     const un = agent(['claude-code', ...claudeArgs, '--uninstall']);
     check('claude: uninstall keeps a status line chosen after the sync', un.status === 0 && JSON.parse(fs.readFileSync(file, 'utf8')).statusLine?.command === '~/my-line.sh', un.stdout + un.stderr);
+    check('claude: and says so', /statusline: .*kept: you chose it later/.test(un.stdout + un.stderr), un.stdout + un.stderr);
+    fs.writeFileSync(file, settings0);
+    fs.writeFileSync(claudeJson, json0);
+
+    // Chosen after the sync and wrapped by the next one: uninstall gives it back, not the one before.
+    agent(['claude-code', ...claudeArgs, '--yes']);
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), statusLine: { type: 'command', command: '~/my-line.sh' } }));
+    agent(['claude-code', ...claudeArgs, '--yes']);
+    agent(['claude-code', ...claudeArgs, '--uninstall']);
+    check('claude: uninstall gives back a status line that a later sync wrapped', JSON.parse(fs.readFileSync(file, 'utf8')).statusLine?.command === '~/my-line.sh', fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, settings0);
+    fs.writeFileSync(claudeJson, json0);
+
+    // Two runs find the same left-over lock: the other one takes it right after this one looked.
+    const lockWs = path.join(tmp, 'left-lock');
+    const left = path.join(lockWs, '.dodd', 'packs', 'agent-integration', 'registrations.json.lock');
+    fs.mkdirSync(path.dirname(left), { recursive: true });
+    fs.writeFileSync(left, '');
+    fs.utimesSync(left, 1, 1);
+    const stat = fs.statSync;
+    let looks = 0;
+    let released = false;
+    fs.statSync = (f, ...rest) => {
+      const seen = stat(f, ...rest);
+      if (f !== left) return seen;
+      looks++;
+      if (looks === 1) {
+        fs.rmSync(left);
+        fs.writeFileSync(left, '');
+      } else if (looks === 4) {
+        released = true;
+        fs.rmSync(left);
+      }
+      return seen;
+    };
+    try {
+      check('a left-over lock that another run just took is waited for', withRecordsLock(lockWs, () => released));
+    } finally {
+      fs.statSync = stat;
+    }
+
+    // A folder that can't be written is no other sync: the system's own error is named.
+    const open = fs.openSync;
+    const refused = (code) => {
+      fs.openSync = (f, ...rest) => {
+        if (f === left) throw Object.assign(new Error(`${code}: not permitted, open '${f}'`), { code });
+        return open(f, ...rest);
+      };
+      try {
+        return withRecordsLock(lockWs, () => 'ran');
+      } catch (e) {
+        return e.message;
+      } finally {
+        fs.openSync = open;
+      }
+    };
+    check('a records folder that cannot be written is named as that', ['EACCES', 'EPERM'].every((code) => refused(code).startsWith(`${code}: not permitted`)), refused('EPERM'));
+
+    // Another home is recorded while this one's uninstall runs.
+    agent(['claude-code', ...claudeArgs, '--yes']);
+    const kept = path.join(fx.ws, '.dodd', 'packs', 'agent-integration', 'registrations.json');
+    fs.openSync = (f, ...rest) => {
+      if (f === `${kept}.lock`) {
+        fs.openSync = open;
+        const now = records();
+        now.homes['codex:meanwhile'] = {};
+        fs.writeFileSync(kept, JSON.stringify(now));
+      }
+      return open(f, ...rest);
+    };
+    const gone = homeKeys().length;
+    try {
+      uninstall({ ws: fx.ws, harness: 'claude-code', argv: claudeArgs, env });
+    } finally {
+      fs.openSync = open;
+    }
+    check('uninstall keeps the record of a home that was added while it ran', homeKeys().includes('codex:meanwhile') && homeKeys().length === gone, homeKeys().join(', '));
+    const { 'codex:meanwhile': _m, ...others } = records().homes;
+    fs.writeFileSync(kept, JSON.stringify({ ...records(), homes: others }));
     fs.writeFileSync(file, settings0);
     fs.writeFileSync(claudeJson, json0);
 

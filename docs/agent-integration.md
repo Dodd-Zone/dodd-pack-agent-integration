@@ -65,8 +65,9 @@ Before the first apply that changes a home, the pack records what the home has:
 
 `dodd sync <host> --uninstall` (or `agent-sync <host> --uninstall`, with the same home flags
 as sync: `--codex-home`, `--claude-config-dir`, `--claude-json`, `--agy-home`) puts exactly
-those back. Everything else stays: the user's own tables and keys, third-party hooks,
-skills, enabled plugins and edits made since. Each file is written back in its own layout
+those back. A status line that the user chose after the first sync stays. Everything else
+stays, too: the user's own tables and keys, third-party hooks, skills, enabled plugins and
+edits made since. Each file is written back in its own layout
 (line endings, JSON indent, trailing newline), recorded with the prior state. A file that did
 not exist before and holds nothing else is removed. A home that the pack attached is detached
 (attach's `--detach` removes only what it added, and puts back your own values under the same

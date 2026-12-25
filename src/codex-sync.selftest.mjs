@@ -178,8 +178,8 @@ const piece = (res, name) => res.pieces.find((p) => p.piece === name);
   const inlineParent = run('sync', { only: 'mcp' });
   check('an inline mcp_servers is refused: a table beside it is not valid TOML', piece(inlineParent, 'mcp').state === 'fail' && inlineParent.exit === 1 && fs.readFileSync(config, 'utf8') === parent, inlineParent.pieces);
   check('--check does not call an inline mcp_servers fine', run('check', { only: 'mcp' }).exit === 1);
-  put(config, 'names = [\n  "mcp_servers",\n]\n');
-  check('the word in a list is not taken for a definition', piece(run('sync', { only: 'mcp' }), 'mcp').state === 'changed');
+  put(config, 'note = """\nmcp_servers = 1\n"""\n');
+  check('a line in a long string is not taken for a definition', piece(run('sync', { only: 'mcp' }), 'mcp').state === 'changed');
 
   // The user's own keys and sub-tables of the dodd table: a list over several lines, an approval per tool.
   const list = 'enabled_tools = [\n  "task_list", # [\n  "task_get"\n]';

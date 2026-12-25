@@ -172,6 +172,12 @@ try {
   applyStatuslinePlan(planStatuslineChange({ claudeDir: c2, coreDir: "/opt/two", undo: true }));
   check("undo after a move gives the user's own status line", lineNow().command === "npx -y ccstatusline@latest", lineNow());
 
+  // Dodd's line inside a command of the user's: nothing is cut out of the middle of it.
+  const inside = buildStatuslineCommand({ coreDir: "/opt/two", existingCmd: `bash -c 'node "/opt/one/ops/scripts/statusline.mjs" --wrap "npx line"'`, platform: "linux" });
+  check("Dodd's line inside another command leaves no open quote", inside === "node /opt/two/ops/scripts/statusline.mjs", inside);
+  const quoted = (coreDir, existingCmd) => buildStatuslineCommand({ coreDir, existingCmd, platform: "linux" });
+  check("a core path with a quote in it keeps the wrapped line", quoted("/opt/two", quoted("/opt/it's one", "npx 'my line'")) === quoted("/opt/two", "npx 'my line'"), quoted("/opt/two", quoted("/opt/it's one", "npx 'my line'")));
+
   // Another status line the user chose after the sync is not taken back.
   fs.rmSync(path.join(c2, "state"), { recursive: true, force: true });
   fs.writeFileSync(path.join(c2, "settings.json"), JSON.stringify({ statusLine: { type: "command", command: "npx -y ccstatusline@latest" } }));
@@ -179,6 +185,10 @@ try {
   fs.writeFileSync(path.join(c2, "settings.json"), JSON.stringify({ statusLine: { type: "command", command: "~/my-line.sh" } }));
   applyStatuslinePlan(planStatuslineChange({ claudeDir: c2, coreDir: "/opt/two", undo: true }));
   check("undo keeps a status line chosen after the sync", lineNow()?.command === "~/my-line.sh", lineNow() ?? "removed");
+  // Removed altogether: undo still brings the earlier one back.
+  fs.writeFileSync(path.join(c2, "settings.json"), "{}");
+  applyStatuslinePlan(planStatuslineChange({ claudeDir: c2, coreDir: "/opt/two", undo: true }));
+  check("undo after the user removed the status line gives the earlier one", lineNow()?.command === "npx -y ccstatusline@latest", lineNow() ?? "none");
 
   // 4. claude-sync.mjs MCP registration: HTTP default, preserves other servers, stdio->HTTP migration, undo, --stdio
   const c3 = path.join(tmp, "claude3");

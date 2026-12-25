@@ -137,7 +137,11 @@ export function planGitChecks({ repo, ws, core, uninstall = false, checker = CHE
 export function applyGitChecks(plan, { core, ws, checker = CHECKER }) {
   for (const h of plan.hooks) {
     const priorFile = `${h.file}${PRIOR}`;
-    if (h.action === 'chain') fs.renameSync(h.file, priorFile);
+    if (h.action === 'chain') {
+      // Dodd's own hook in the place of the user's would call itself without end.
+      if (fs.existsSync(priorFile) || read(h.file)?.includes(MARK)) throw new Error(`another run changed ${h.file} meanwhile; run this again`);
+      fs.renameSync(h.file, priorFile);
+    }
     if (['install', 'update', 'chain'].includes(h.action)) {
       fs.mkdirSync(path.dirname(h.file), { recursive: true });
       const tmp = `${h.file}.dodd-tmp-${process.pid}`;
@@ -168,16 +172,21 @@ export function runGitChecks({ ws, core, repo = null, mode = 'apply', uninstall 
   if (auto && git.workspace === 'off') return { exit: 0, repos: [] };
   const targets = repo ? [path.resolve(repo)] : auto ? [ws] : [ws, ...git.repos];
   const out = [];
-  for (const target of targets) {
+  const install = (target) => {
     const plan = planGitChecks({ repo: target, ws, core, uninstall });
-    if (mode === 'apply' && plan.state === 'change') {
-      try {
-        applyGitChecks(plan, { core, ws });
-        plan.state = 'changed';
-      } catch (e) {
-        Object.assign(plan, { state: 'fail', reason: 'write', detail: e.message });
-      }
-    } else if (mode === 'check' && plan.state === 'change') plan.state = 'drift';
+    if (plan.state !== 'change') return plan;
+    try {
+      applyGitChecks(plan, { core, ws });
+      plan.state = 'changed';
+    } catch (e) {
+      Object.assign(plan, { state: 'fail', reason: 'write', detail: e.message });
+    }
+    return plan;
+  };
+  for (const target of targets) {
+    // Planned and written under the lock: another run in between would leave a plan that is no longer true.
+    const plan = mode === 'apply' ? withRecordsLock(ws, () => install(target)) : planGitChecks({ repo: target, ws, core, uninstall });
+    if (mode === 'check' && plan.state === 'change') plan.state = 'drift';
     else if (mode === 'dry-run' && plan.state === 'change') plan.state = 'would change';
     out.push(plan);
   }

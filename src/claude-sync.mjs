@@ -77,7 +77,7 @@ function runsStatusline(command, coreDir, platform) {
 export function buildStatuslineCommand({ coreDir = DEFAULT_CORE, existingCmd = null, platform = process.platform } = {}) {
   const script = quoteShellArg(statuslineScript(coreDir), platform);
   // Another core's statusline.mjs: what it wraps is the user's own line, and goes along.
-  const wrapped = isDoddStatusline(existingCmd) && /[/\\]ops[/\\]scripts[/\\]statusline\.mjs["']?\s+(--wrap\s[\s\S]+)$/.exec(existingCmd);
+  const wrapped = isDoddStatusline(existingCmd) && /^node\s+(?:"[^"]*|'(?:[^']|'\\'')*|[^\s"']*)[/\\]ops[/\\]scripts[/\\]statusline\.mjs["']?\s+(--wrap\s[\s\S]+)$/.exec(existingCmd);
   if (wrapped) return `node ${script} ${wrapped[1]}`;
   if (existingCmd && !isDoddStatusline(existingCmd)) {
     return `node ${script} --wrap ${quoteWrapped(existingCmd, coreDir, platform)}`;
