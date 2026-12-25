@@ -12,7 +12,7 @@
 // - Disabling the pack hands the home back to the core's built-in sync, which finds it current.
 //
 //   DODD_CORE_ROOT=<core checkout> node src/agent-sync.selftest.mjs
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -201,6 +201,33 @@ try {
   check('claude: settings.json is as before, enabled plugins and status line included', fs.readFileSync(path.join(claude, 'settings.json'), 'utf8') === settings0, fs.readFileSync(path.join(claude, 'settings.json'), 'utf8'));
   check('claude: .claude.json is as before, the other MCP server included', fs.readFileSync(claudeJson, 'utf8') === json0, fs.readFileSync(claudeJson, 'utf8'));
   check('claude: no undo copies are left in the config dir, and the skill is kept', !fs.existsSync(path.join(claude, 'state')) && fs.existsSync(path.join(claude, 'skills', 'my-skill', 'SKILL.md')));
+
+  // ---------------------------------------------------------------- the user's later choice, and two syncs at once
+  {
+    agent(['claude-code', ...claudeArgs, '--yes']);
+    const file = path.join(claude, 'settings.json');
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), statusLine: { type: 'command', command: '~/my-line.sh' } }));
+    const un = agent(['claude-code', ...claudeArgs, '--uninstall']);
+    check('claude: uninstall keeps a status line chosen after the sync', un.status === 0 && JSON.parse(fs.readFileSync(file, 'utf8')).statusLine?.command === '~/my-line.sh', un.stdout + un.stderr);
+    fs.writeFileSync(file, settings0);
+    fs.writeFileSync(claudeJson, json0);
+
+    // Another sync read the records, holds the lock and writes them a moment later.
+    const recordFile = path.join(fx.ws, '.dodd', 'packs', 'agent-integration', 'registrations.json');
+    const read = records();
+    fs.writeFileSync(`${recordFile}.lock`, '');
+    const before = homeKeys().length;
+    const child = spawn(process.execPath, [BIN, 'claude-code', ...claudeArgs, '--only', 'mcp', '--yes'], { env, stdio: 'ignore' });
+    const done = new Promise((resolve) => child.on('close', resolve));
+    for (let n = 0; n < 30 && homeKeys().length === before; n++) await new Promise((r) => setTimeout(r, 100));
+    read.homes['codex:other'] = {};
+    fs.writeFileSync(recordFile, JSON.stringify(read));
+    fs.rmSync(`${recordFile}.lock`);
+    check('two syncs at once: both homes keep their record', (await done) === 0 && homeKeys().length === before + 2, homeKeys().join(', '));
+    const { 'codex:other': _, ...homes } = records().homes;
+    fs.writeFileSync(recordFile, JSON.stringify({ ...records(), homes }));
+    agent(['claude-code', ...claudeArgs, '--uninstall']);
+  }
 
   // ---------------------------------------------------------------- Antigravity: the plugin folder, another plugin untouched
   for (const hadPlugin of [false, true]) {

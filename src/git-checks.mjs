@@ -18,7 +18,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readRecords, writeRecords } from './registrations.mjs';
+import { readRecords, withRecordsLock, writeRecords } from './registrations.mjs';
 
 export const HOOKS = ['pre-commit', 'pre-push'];
 export const MARK = '# dodd-git-checks 1';
@@ -188,8 +188,7 @@ export function runGitChecks({ ws, core, repo = null, mode = 'apply', uninstall 
       else if (uninstall) git.repos = git.repos.filter((r) => !same(r, target));
       else if (!git.repos.some((r) => same(r, target))) git.repos.push(path.resolve(target));
     }
-    records.git = git;
-    writeRecords(ws, records);
+    withRecordsLock(ws, () => writeRecords(ws, { ...readRecords(ws), git }));
   }
   const bad = out.some((p) => p.state === 'fail') || (mode === 'check' && out.some((p) => p.state === 'drift'));
   return { exit: bad ? 1 : 0, repos: out };
