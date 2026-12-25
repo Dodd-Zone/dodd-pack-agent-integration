@@ -27,6 +27,8 @@ export const ATTACH_VERSION = 1;
 export { ADDON_FILE };
 /** The record of what attach manages in a home. */
 export const STATE_FILE = 'dodd-attach.json';
+/** What the home had under the keys attach set, so detach puts it back. Not in the record: other versions compare and rewrite that as a whole. */
+export const BEFORE_FILE = 'dodd-attach-before.json';
 const BEGIN_RE = /^<!-- dodd:attach v\d+[^\n]*-->[ \t]*$/;
 const END = '<!-- /dodd:attach -->';
 const ENV_TABLE = ['shell_environment_policy', 'set'];
@@ -199,7 +201,7 @@ export function desiredCodexEnv(ws) {
   return Object.fromEntries(Object.entries(t.values).filter(([, v]) => typeof v === 'string'));
 }
 
-function planClaudeSettings(home, desired, recorded, detach) {
+function planClaudeSettings(home, desired, recorded, detach, before) {
   const file = path.join(home, 'settings.json');
   let was;
   try {
@@ -211,13 +213,19 @@ function planClaudeSettings(home, desired, recorded, detach) {
   const next = JSON.parse(JSON.stringify(cur));
   const changes = [];
   const record = {};
+  const kept0 = {};
   for (const group of ['env', 'enabledPlugins', 'extraKnownMarketplaces']) {
     if (cur[group] !== undefined && !isObj(cur[group])) return { fail: `"${group}" in ${file} is no object, so nothing was changed in it. Repair it, then run this again`, kind: 'file' };
     const want = detach ? {} : desired[group];
     const had = isObj(recorded?.[group]) ? recorded[group] : {};
     if (!isObj(next[group])) next[group] = {};
     const kept = {};
+    const old = isObj(before[group]) ? before[group] : {};
+    const own = {};
     for (const [k, v] of Object.entries(want)) {
+      // Unchanged since attach wrote it: the note says what was there. Else it is the user's own.
+      const from = Object.hasOwn(had, k) && sameJson(next[group][k], had[k]) ? old : next[group];
+      if (Object.hasOwn(from, k)) own[k] = from[k];
       // The same folder written another way (slashes, case) is not a change.
       if (group === 'env' && k === 'DODD_HOME' && samePath(next[group][k], v)) {
         kept[k] = next[group][k];
@@ -231,18 +239,25 @@ function planClaudeSettings(home, desired, recorded, detach) {
       if (k in want) continue;
       // Remove only what attach wrote and nobody changed since.
       if (k in next[group] && sameJson(next[group][k], v)) {
+        if (Object.hasOwn(old, k)) {
+          if (sameJson(old[k], v)) continue;
+          next[group][k] = old[k];
+          changes.push(`${group}.${k}: put back`);
+          continue;
+        }
         delete next[group][k];
         changes.push(`${group}.${k}: remove`);
       }
     }
+    if (Object.keys(own).length) kept0[group] = own;
     if (!Object.keys(next[group]).length && !isObj(cur[group])) delete next[group];
     if (Object.keys(kept).length) record[group] = kept;
   }
   const after = `${JSON.stringify(next, null, 2)}\n`;
-  return { file, changes, record, raw: was.raw, write: changes.length ? after : null };
+  return { file, changes, record, before: kept0, raw: was.raw, write: changes.length ? after : null };
 }
 
-function planCodexEnv(home, desired, recorded, detach) {
+function planCodexEnv(home, desired, recorded, detach, before) {
   const file = path.join(home, 'config.toml');
   let was;
   try {
@@ -251,25 +266,33 @@ function planCodexEnv(home, desired, recorded, detach) {
     return { fail: e.message, kind: 'file' };
   }
   const text = was.text ?? '';
-  if (text && definedInline(text, ['shell_environment_policy'], 'set') && !tableRange(splitLines(text), ENV_TABLE)) {
-    return { fail: `shell_environment_policy.set is defined inline or with dotted keys in ${file}; make it a [shell_environment_policy.set] table and rerun` };
+  if (text && !detach && Object.keys(desired).length && definedInline(text, ['shell_environment_policy'], 'set') && !tableRange(splitLines(text), ENV_TABLE)) {
+    return { fail: `shell_environment_policy, or set in it, is defined inline or with dotted keys in ${file}; write them as [shell_environment_policy] and [shell_environment_policy.set] tables and rerun` };
   }
-  const cur = readTable(text, ENV_TABLE).values;
+  const { values: cur, raw } = readTable(text, ENV_TABLE);
   const want = detach ? {} : desired;
   const had = isObj(recorded?.env) ? recorded.env : {};
   let next = text;
   const changes = [];
+  const old = isObj(before.env) ? before.env : {};
+  const own = {};
   for (const [k, v] of Object.entries(want)) {
+    // Unchanged since attach wrote it: the note holds the user's lines. Else the lines are the user's own.
+    const from = Object.hasOwn(had, k) && cur[k] === had[k] ? old : raw;
+    if (Array.isArray(from[k])) own[k] = from[k];
     if (cur[k] === v) continue;
     changes.push(`[shell_environment_policy.set] ${k} = ${tomlString(v)}${cur[k] === undefined ? '' : ' (was a different value)'}`);
     next = setTableKey(next, ENV_TABLE, k, tomlString(v));
   }
   for (const [k, v] of Object.entries(had)) {
     if (k in want || cur[k] !== v) continue;
-    changes.push(`[shell_environment_policy.set] ${k}: remove`);
-    next = deleteTableKey(next, ENV_TABLE, k);
+    const was0 = Array.isArray(old[k]) ? old[k] : [];
+    const back = deleteTableKey(next, ENV_TABLE, k, was0);
+    if (back === next) continue;
+    changes.push(`[shell_environment_policy.set] ${k}: ${was0.length ? 'put back' : 'remove'}`);
+    next = back;
   }
-  return { file, changes, record: Object.keys(want).length ? { env: want } : {}, raw: was.raw, write: changes.length ? was.bom + next : null };
+  return { file, changes, record: Object.keys(want).length ? { env: want } : {}, before: Object.keys(own).length ? { env: own } : {}, raw: was.raw, write: changes.length ? was.bom + next : null };
 }
 
 // ---------------------------------------------------------------- skills
@@ -458,8 +481,12 @@ export function planAttach(opts) {
   }
 
   // A damaged record is not "nothing to take back": a detach would leave Dodd's entries and remove it.
+  const beforeFile = path.join(home, BEFORE_FILE);
+  let before = {};
   try {
     readUserJson(path.join(home, STATE_FILE));
+    // Without a record it is left from an earlier attach and says nothing.
+    if (recorded) before = readUserJson(beforeFile).value ?? {};
   } catch (e) {
     return { ...base, fail: e.message };
   }
@@ -498,8 +525,8 @@ export function planAttach(opts) {
   let settings;
   try {
     settings = harness === 'claude-code'
-      ? planClaudeSettings(home, detach ? {} : desiredClaudeSettings(ws), recorded?.settings, detach)
-      : planCodexEnv(home, detach ? {} : desiredCodexEnv(ws), recorded?.settings, detach);
+      ? planClaudeSettings(home, detach ? {} : desiredClaudeSettings(ws), recorded?.settings, detach, before)
+      : planCodexEnv(home, detach ? {} : desiredCodexEnv(ws), recorded?.settings, detach, before);
   } catch (e) {
     return { ...base, fail: e.message, kind: e.name === 'UserFileError' ? 'file' : undefined };
   }
@@ -535,14 +562,28 @@ export function planAttach(opts) {
   const prev = read(stateFile);
   const nextState = record ? `${JSON.stringify(record, null, 2)}\n` : null;
   const stateChanged = detach ? prev !== null : lf(prev ?? '') !== nextState;
+  const beforeText = !detach && Object.keys(settings.before).length ? `${JSON.stringify(settings.before, null, 2)}\n` : null;
+  const beforeStep = {
+    what: BEFORE_FILE,
+    state: 'change',
+    detail: beforeText ? `note in ${beforeFile} what the managed keys were before` : `remove ${beforeFile}`,
+    apply: () => (beforeText ? writeFileAtomic(beforeFile, beforeText, { own: true }) : fs.rmSync(beforeFile, { force: true })),
+  };
+  const beforeChanged = read(beforeFile) !== beforeText;
+  // An attach writes its records first and a detach drops them last: a run killed halfway can be taken back.
+  const records = [];
+  if (beforeChanged && !detach) records.push(beforeStep);
   if (stateChanged) {
-    base.steps.push({
+    records.push({
       what: STATE_FILE,
       state: 'change',
       detail: detach ? `remove ${stateFile}` : `record what attach manages in ${stateFile}`,
       apply: () => (detach ? fs.rmSync(stateFile, { force: true }) : writeFileAtomic(stateFile, nextState, { own: true })),
     });
   }
+  if (beforeChanged && detach) records.push(beforeStep);
+  if (detach) base.steps.push(...records);
+  else base.steps.unshift(...records);
   return base;
 }
 

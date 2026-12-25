@@ -69,7 +69,8 @@ those back. Everything else stays: the user's own tables and keys, third-party h
 skills, enabled plugins and edits made since. Each file is written back in its own layout
 (line endings, JSON indent, trailing newline), recorded with the prior state. A file that did
 not exist before and holds nothing else is removed. A home that the pack attached is detached
-(attach's `--detach` removes only what it added). A home that was attached before stays
+(attach's `--detach` removes only what it added, and puts back your own values under the same
+keys, kept in `<home>/dodd-attach-before.json` meanwhile). A home that was attached before stays
 attached. Add `--check` to see whether anything would change (exit 1 when it would), or
 `--dry-run` to list it. A home the pack never changed has no record, and uninstall leaves
 it alone.

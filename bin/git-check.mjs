@@ -87,7 +87,8 @@ async function main(argv) {
     return 0;
   }
   if (hook === 'pre-commit') {
-    const r = spawnSync('git', ['diff', '--cached', '--no-color', '--no-ext-diff', '-U0', '--diff-filter=AM'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+    // --no-renames: a renamed file is read like a new one, or what was added to it would not be seen.
+    const r = spawnSync('git', ['diff', '--cached', '--no-color', '--no-ext-diff', '--no-renames', '-U0', '--diff-filter=AM'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
     if (r.status !== 0) {
       say('could not read the staged changes, so the secret check did not run.');
       return 0;

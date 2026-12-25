@@ -397,6 +397,61 @@ const xh = path.join(tmp, 'profiles', 'codex');
   check('claude-sync --detach removes it', det.status === 0 && !isAttached('claude-code', home), det.stdout + det.stderr);
 }
 
+// ---------------------------------------------------------------- what the home had under Dodd's keys comes back
+{
+  const text = (o) => `${JSON.stringify(o, null, 2)}\n`;
+  const mine = text({
+    env: { TEAMS: 'mine', OWN: 'x' },
+    enabledPlugins: { 'extra@extras': true, 'dodd@dodd': false },
+    extraKnownMarketplaces: { extras: { source: { source: 'directory', path: path.join(tmp, 'm') } } },
+  });
+  const homeNow = (home) => read(path.join(home, 'settings.json')) + read(path.join(home, 'CLAUDE.md'));
+  const newHome = (name) => {
+    const home = path.join(tmp, 'before', name);
+    put(path.join(home, 'settings.json'), mine);
+    put(path.join(home, 'CLAUDE.md'), '# Mine\n');
+    return home;
+  };
+  const plan = (home, detach = false) => planAttach({ harness: 'claude-code', ws, home, userHome: user, detach });
+  const home = newHome('claude');
+  applyAttach(plan(home));
+  check('attach sets the workspace value over an earlier one', JSON.parse(read(path.join(home, 'settings.json'))).env.TEAMS === '1');
+  check('a second attach is a no-op', changes(plan(home)).length === 0, changes(plan(home)).map((s) => s.what));
+  applyAttach(plan(home, true));
+  check('Claude detach puts the earlier values back', homeNow(home) === `${mine}# Mine\n`, homeNow(home));
+  check('Claude detach leaves no record behind', !fs.readdirSync(home).some((f) => f.startsWith('dodd-attach')), fs.readdirSync(home));
+  applyAttach(plan(home));
+  put(path.join(home, 'settings.json'), read(path.join(home, 'settings.json')).replace('"TEAMS": "1"', '"TEAMS": "later"'));
+  applyAttach(plan(home));
+  applyAttach(plan(home, true));
+  check('a value set between two attaches is the one that comes back', homeNow(home) === `${mine.replace('"mine"', '"later"')}# Mine\n`, homeNow(home));
+
+  // A run that is killed after any of its writes can be taken back, also when attach ran again after it.
+  const writes = changes(plan(newHome('count'))).length;
+  for (let n = 1; n < writes; n++) {
+    for (const again of [false, true]) {
+      const cut = newHome(`cut-${n}-${again}`);
+      for (const s of changes(plan(cut)).slice(0, n)) s.apply();
+      if (again) applyAttach(plan(cut));
+      applyAttach(plan(cut, true));
+      check(`attach cut off after write ${n}${again ? ', then attached again' : ''}: detach takes it back`, homeNow(cut) === `${mine}# Mine\n`, homeNow(cut));
+    }
+  }
+
+  const codex = path.join(tmp, 'before', 'codex');
+  const cfg = 'model = "m"\r\n\r\n[shell_environment_policy.set]\r\nTEAMS = """mine\r\ntoo""" # why\r\nZ = "z"\r\n\r\n[x]\r\ny = [\r\n  ["a"]\r\n]\r\n';
+  put(path.join(codex, 'config.toml'), cfg);
+  applyAttach(planAttach({ harness: 'codex', ws, home: codex, userHome: user }));
+  const set = readTable(read(path.join(codex, 'config.toml')), ['shell_environment_policy', 'set']);
+  check('attach replaces a value over several lines as a whole', set.values.TEAMS === '1' && set.values.Z === 'z' && !set.unreadable.length, set);
+  applyAttach(planAttach({ harness: 'codex', ws, home: codex, userHome: user, detach: true }));
+  check('Codex detach puts the earlier lines back, byte for byte', read(path.join(codex, 'config.toml')) === cfg, read(path.join(codex, 'config.toml')));
+
+  const inline = path.join(tmp, 'before', 'codex-inline');
+  put(path.join(inline, 'config.toml'), 'shell_environment_policy = { inherit = "all" }\n');
+  check('an inline shell_environment_policy is refused: a table beside it is not valid TOML', /inline/.test(planAttach({ harness: 'codex', ws, home: inline, userHome: user }).fail ?? ''));
+}
+
 const realAfter = real.map((f) => (fs.existsSync(f) ? fs.statSync(f).mtimeMs : null));
 check('the real ~/.claude/settings.json and ~/.codex/config.toml were not touched', realAfter.every((m, i) => m === realBefore[i]));
 fs.rmSync(tmp, { recursive: true, force: true });
