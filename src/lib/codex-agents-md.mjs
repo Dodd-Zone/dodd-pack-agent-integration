@@ -169,8 +169,10 @@ export function compareAgentsMd(file, built) {
   let current;
   try {
     current = fs.readFileSync(file, 'utf8');
-  } catch {
-    return { state: 'drift', reason: 'missing', detail: 'AGENTS.md does not exist' };
+  } catch (e) {
+    if (e.code === 'ENOENT') return { state: 'drift', reason: 'missing', detail: 'AGENTS.md does not exist' };
+    // There, but not readable: as one that sync didn't write, so nothing overwrites it.
+    return { state: 'drift', reason: 'not-generated', detail: `AGENTS.md can't be read (${e.code})` };
   }
   if (lf(current) === built.text) return { state: 'ok', reason: null, detail: 'current', diskBytes: Buffer.byteLength(current) };
   const h = readHeader(current);

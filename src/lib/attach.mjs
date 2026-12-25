@@ -19,6 +19,7 @@ import { splitFrontmatter } from '../core.mjs';
 import { PAUSED_LINE, approvedSkills, coreAtLeast } from '../core.mjs';
 import { ADDON_FILE, flattenImports } from './codex-agents-md.mjs';
 import { definedInline, deleteTableKey, eolOf, lineDiff, readTable, setTableKey, splitLines, tableRange, tomlString, writeFileAtomic } from './codex-toml.mjs';
+import { assertUnchanged, readUserJson, readUserText } from './user-file.mjs';
 
 /** Bumped when the block's format changes. */
 export const ATTACH_VERSION = 1;
@@ -38,7 +39,7 @@ export const HARNESSES = {
 const lf = (s) => String(s ?? '').replace(/\r\n/g, '\n');
 const read = (file) => {
   try {
-    return fs.readFileSync(file, 'utf8');
+    return fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
   } catch {
     return null;
   }
@@ -204,15 +205,13 @@ export function desiredCodexEnv(ws) {
 
 function planClaudeSettings(home, desired, recorded, detach) {
   const file = path.join(home, 'settings.json');
-  const text = read(file);
-  let cur = {};
-  if (text !== null && text.trim()) {
-    try {
-      cur = JSON.parse(text);
-    } catch (e) {
-      return { fail: `${file} is not valid JSON (${e.message.split('\n')[0]}); fix it and rerun` };
-    }
+  let was;
+  try {
+    was = readUserJson(file);
+  } catch (e) {
+    return { fail: e.message };
   }
+  const cur = was.value ?? {};
   const next = JSON.parse(JSON.stringify(cur));
   const changes = [];
   const record = {};
@@ -243,12 +242,18 @@ function planClaudeSettings(home, desired, recorded, detach) {
     if (Object.keys(kept).length) record[group] = kept;
   }
   const after = `${JSON.stringify(next, null, 2)}\n`;
-  return { file, changes, record, write: changes.length ? after : null };
+  return { file, changes, record, raw: was.raw, write: changes.length ? after : null };
 }
 
 function planCodexEnv(home, desired, recorded, detach) {
   const file = path.join(home, 'config.toml');
-  const text = read(file) ?? '';
+  let was;
+  try {
+    was = readUserText(file);
+  } catch (e) {
+    return { fail: e.message };
+  }
+  const text = was.text ?? '';
   if (text && definedInline(text, ['shell_environment_policy'], 'set') && !tableRange(splitLines(text), ENV_TABLE)) {
     return { fail: `shell_environment_policy.set is defined inline or with dotted keys in ${file}; make it a [shell_environment_policy.set] table and rerun` };
   }
@@ -267,7 +272,7 @@ function planCodexEnv(home, desired, recorded, detach) {
     changes.push(`[shell_environment_policy.set] ${k}: remove`);
     next = deleteTableKey(next, ENV_TABLE, k);
   }
-  return { file, changes, record: Object.keys(want).length ? { env: want } : {}, write: changes.length ? next : null };
+  return { file, changes, record: Object.keys(want).length ? { env: want } : {}, raw: was.raw, write: changes.length ? was.bom + next : null };
 }
 
 // ---------------------------------------------------------------- skills
@@ -457,7 +462,13 @@ export function planAttach(opts) {
 
   // 1. The block in the instructions file.
   const instr = path.join(home, h.instructions);
-  const current = read(instr) ?? '';
+  let own;
+  try {
+    own = readUserText(instr);
+  } catch (e) {
+    return { ...base, fail: e.message };
+  }
+  const current = own.text ?? '';
   let block;
   let nextInstr;
   try {
@@ -475,7 +486,7 @@ export function planAttach(opts) {
       state: 'change',
       detail,
       diff: lineDiff(was ?? '', detach ? '' : lf(block.text), { context: 2 }),
-      apply: () => writeFileAtomic(instr, nextInstr),
+      apply: () => { assertUnchanged(instr, own.raw); writeFileAtomic(instr, own.bom + nextInstr); },
     });
   }
 
@@ -491,7 +502,7 @@ export function planAttach(opts) {
   if (settings.fail) return { ...base, fail: settings.fail };
   const sname = path.basename(settings.file);
   if (!settings.changes.length) base.steps.push({ what: sname, state: 'ok', detail: `managed keys current in ${settings.file}` });
-  else base.steps.push({ what: sname, state: 'change', detail: `${settings.changes.length} managed key(s) in ${settings.file}`, diff: settings.changes.map((c) => `~ ${c}`), apply: () => writeFileAtomic(settings.file, settings.write) });
+  else base.steps.push({ what: sname, state: 'change', detail: `${settings.changes.length} managed key(s) in ${settings.file}`, diff: settings.changes.map((c) => `~ ${c}`), apply: () => { assertUnchanged(settings.file, settings.raw); writeFileAtomic(settings.file, settings.write); } });
 
   // 3. Skill links.
   // An explicit --skill-links on|off is remembered, so a later plain run keeps that choice.

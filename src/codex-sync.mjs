@@ -52,6 +52,7 @@ import { DEFAULT_CAP, buildAgentsMd, compareAgentsMd, perSource } from './lib/co
 import { DEFAULT_MCP_PORT, mcpEndpointUrl } from './core.mjs';
 import { attachPieceResult, isAttached, planAttach } from './lib/attach.mjs';
 import { quoteCommandArg } from './lib/command-quote.mjs';
+import { assertUnchanged, isObject, readUserJson, readUserText } from './lib/user-file.mjs';
 
 const SCRIPT_CORE = installPath(CORE_ROOT);
 /** The Codex version this was built and checked against; older ones get a warning. */
@@ -187,7 +188,8 @@ function tableText(text, tablePath) {
 function pieceMcp(ctx) {
   const { mode, configFile, transport, mcpUrl } = ctx;
   if (isStagingWorkspace(ctx.ws)) return { piece: 'mcp', state: 'skipped', reason: 'staging', detail: 'staging copy: Codex keeps the prod workspace registered' };
-  const text = read(configFile) ?? '';
+  const { text: found, raw, bom } = readUserText(configFile);
+  const text = found ?? '';
   if (text && definedInline(text, ['mcp_servers'], 'dodd') && !tableRange(splitLines(text), MCP_TABLE)) {
     return { piece: 'mcp', state: 'fail', reason: 'unsupported', detail: `dodd is defined inline or with dotted keys in ${configFile}; remove that entry and rerun` };
   }
@@ -213,7 +215,8 @@ function pieceMcp(ctx) {
   });
   if (mode === 'check') return { piece: 'mcp', state: 'drift', reason, detail: drift.join('; ') };
   if (mode === 'dry-run') return { piece: 'mcp', state: 'would change', reason, detail: drift.join('; '), diff };
-  writeFileAtomic(configFile, next);
+  assertUnchanged(configFile, raw);
+  writeFileAtomic(configFile, bom + next);
   return { piece: 'mcp', state: 'changed', reason, detail: `${table.found ? 'updated' : 'registered'} dodd in ${configFile}` };
 }
 
@@ -257,8 +260,10 @@ function pieceAgentsMd(ctx) {
     return { piece: 'agents-md', state: 'would change', reason: cmp.reason, detail: what, diff, ...sizes };
   }
   if (capChange) {
-    configText = setTopLevel(configText, 'project_doc_max_bytes', String(capChange.to));
-    writeFileAtomic(configFile, configText);
+    const was = readUserText(configFile);
+    configText = setTopLevel(was.text ?? '', 'project_doc_max_bytes', String(capChange.to));
+    assertUnchanged(configFile, was.raw);
+    writeFileAtomic(configFile, was.bom + configText);
     cap = capChange.to;
   }
   if (cmp.state !== 'ok') writeFileAtomic(file, built.text);
@@ -332,15 +337,15 @@ function pieceHooks(ctx) {
   const { mode, codexHome } = ctx;
   if (isStagingWorkspace(ctx.ws)) return { piece: 'hooks', state: 'skipped', reason: 'staging', detail: 'staging copy: Codex keeps the prod workspace hooks' };
   const file = path.join(codexHome, 'hooks.json');
-  const text = read(file);
-  let current = {};
-  if (text && text.trim()) {
-    try {
-      current = JSON.parse(text);
-    } catch (e) {
-      return { piece: 'hooks', state: 'fail', reason: 'unreadable', detail: `${file} is not valid JSON (${e.message.split('\n')[0]}); fix or move it and rerun` };
-    }
+  let was;
+  try {
+    was = readUserJson(file);
+    if (was.value && was.value.hooks !== undefined && !isObject(was.value.hooks)) throw new Error(`"hooks" in ${file} is no object, so nothing was changed in it. Repair it, then run this again`);
+  } catch (e) {
+    return { piece: 'hooks', state: 'fail', reason: 'unreadable', detail: e.message };
   }
+  const { text, raw } = was;
+  const current = was.value ?? {};
   const next = withDoddHooks(current, ctx);
   const before = `${JSON.stringify(current, null, 2)}\n`;
   const after = `${JSON.stringify(next, null, 2)}\n`;
@@ -354,6 +359,7 @@ function pieceHooks(ctx) {
   if (mode === 'check') return { piece: 'hooks', state: 'drift', reason, detail: `the Dodd hooks in ${file} are ${text ? 'out of date' : 'not installed'}${lists ? ` (${lists})` : ''}`, ...base };
   if (mode === 'dry-run') return { piece: 'hooks', state: 'would change', reason, detail: `would set the Dodd hooks in ${file}${lists ? ` (${lists})` : ''}`, diff: lineDiff(text ? before : '', after, { context: 3 }), ...base };
   fs.mkdirSync(codexHome, { recursive: true });
+  assertUnchanged(file, raw);
   writeFileAtomic(file, after);
   const trust = toTrust.length
     ? `then trust them in Codex: run /hooks and trust ${toTrust.length === 1 ? 'the new or changed Dodd hook' : `the ${toTrust.length} new or changed Dodd hooks`} (${toTrust.join(', ')}); Codex skips a hook until you do, and asks again after any change to its definition`
