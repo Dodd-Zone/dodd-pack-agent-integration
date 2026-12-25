@@ -12,7 +12,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runCodexSync, withDoddHooks, hookStatus, CODEX_HOOKS, CODEX_HOOKS_V1 } from './codex-sync.mjs';
-import { readTable, readTopLevel, replaceTable, setTopLevel, tableRange, tomlHeaders, splitLines } from './lib/codex-toml.mjs';
+import { deleteTableKey, readTable, readTopLevel, replaceTable, setTableKey, setTopLevel, tableRange, tomlHeaders, splitLines } from './lib/codex-toml.mjs';
 import { buildAgentsMd, flattenImports, readHeader } from './lib/codex-agents-md.mjs';
 import { CORE_ROOT, importCore, inspectInstructionImports } from './core.mjs';
 import { FOLDER_NAMES, ORDINARY_PATHS, POWERSHELLS, SCRIPT_FOLDER_NAMES, receivedArgs, runAsCodex, writeArgvStub } from './lib/command-shells.mjs';
@@ -117,6 +117,13 @@ const piece = (res, name) => res.pieces.find((p) => p.piece === name);
   const replaced = replaceTable(crlf, ['mcp_servers', 'beta'], ['[mcp_servers.beta]', 'url = "https://example.invalid/other"']);
   const outside = (t) => t.replace(/\[mcp_servers\.beta\][\s\S]*?(?=\r?\n\r?\n\[projects)/, '<beta>');
   check('replaceTable keeps CRLF and every byte outside the table', outside(replaced) === outside(crlf) && replaced.includes('url = "https://example.invalid/other"\r\n'), outside(replaced).slice(0, 200));
+  // Windows line endings and no final newline: a '\r' without its '\n' at the end is no valid TOML.
+  const T = ['t'];
+  const open = '[t]\r\na = "1"\r\nz = "z"';
+  const added = setTableKey(open, T, 'k', '"2"');
+  const ends = { added, changed: setTableKey(open, T, 'z', '"2"'), removed: deleteTableKey(added, T, 'k'), putBack: deleteTableKey(setTableKey(open, T, 'z', '"2"'), T, 'z', ['z = "z"']), table: replaceTable(open, T, ['[t]', 'b = 1']), newTable: replaceTable(open, ['u'], ['[u]', 'b = 1']), top: setTopLevel('a = 1\r\nb = 2', 'c', '3') };
+  check('CRLF without a final newline: no edit leaves a lone line ending', Object.values(ends).every((x) => !/\r(?!\n)|[^\r]\n/.test(x)), ends);
+  check('CRLF without a final newline: a key added and removed, or set and put back, gives the same bytes', ends.removed === open && ends.putBack === open, ends);
 }
 
 // ------------------------------------------------------------ mcp piece
@@ -165,6 +172,28 @@ const piece = (res, name) => res.pieces.find((p) => p.piece === name);
   put(config, '[mcp_servers]\ndodd = { command = "node" }\n');
   const inline = run('sync', { only: 'mcp' });
   check('an inline dodd definition is refused, not duplicated', piece(inline, 'mcp').state === 'fail' && fs.readFileSync(config, 'utf8') === '[mcp_servers]\ndodd = { command = "node" }\n', inline.pieces);
+
+  const parent = 'names = [\n  "x",\n]\nmcp_servers = { other = { command = "x" } }\n';
+  put(config, parent);
+  const inlineParent = run('sync', { only: 'mcp' });
+  check('an inline mcp_servers is refused: a table beside it is not valid TOML', piece(inlineParent, 'mcp').state === 'fail' && inlineParent.exit === 1 && fs.readFileSync(config, 'utf8') === parent, inlineParent.pieces);
+  check('--check does not call an inline mcp_servers fine', run('check', { only: 'mcp' }).exit === 1);
+  put(config, 'names = [\n  "mcp_servers",\n]\n');
+  check('the word in a list is not taken for a definition', piece(run('sync', { only: 'mcp' }), 'mcp').state === 'changed');
+
+  // The user's own keys and sub-tables of the dodd table: a list over several lines, an approval per tool.
+  const list = 'enabled_tools = [\n  "task_list", # [\n  "task_get"\n]';
+  const approvals = ['[mcp_servers.dodd.tools.task_list]\napproval_mode = "approve"', '[mcp_servers.dodd.tools.task_get]\napproval_mode = "prompt"'];
+  const rest = '[x]\ny = [\n  ["a"]\n]\n';
+  put(config, `model = "m"\n\n[mcp_servers.dodd]\nurl = "http://127.0.0.1:1111/mcp/codex"\n${list}\n\n${approvals.join('\n\n')}\n\n${rest}`);
+  run('sync', { only: 'mcp' });
+  const own = fs.readFileSync(config, 'utf8');
+  check('a rewrite keeps a list over several lines whole', own.includes(list), own);
+  check('a rewrite keeps the approval of each tool', approvals.every((a) => own.includes(a)), own);
+  check('a rewrite changes nothing after the dodd table', own.endsWith(`\n\n${rest}`) && tomlHeaders(splitLines(own)).length === 4, own);
+  run('sync', { only: 'mcp', mcpPort: 39474 });
+  run('sync', { only: 'mcp' });
+  check('two more rewrites give the same file', fs.readFileSync(config, 'utf8') === own, fs.readFileSync(config, 'utf8'));
 
   fs.rmSync(home, { recursive: true, force: true });
   const fresh = run('sync', { only: 'mcp' });

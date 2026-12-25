@@ -169,6 +169,11 @@ try {
   check('plain repo: a staged secret refuses the commit, masked, before the earlier hook runs', secret.status !== 0 && /looks like a secret/.test(secret.stderr) && !secret.stderr.includes(TOKEN) && lines(priorMark).length === 1, secret.stdout + secret.stderr);
   const forced = gitRun(repo, ['commit', '-q', '-m', 'c'], { extra: { DODD_GIT_CHECKS: '0' } });
   check('plain repo: DODD_GIT_CHECKS=0 lets that commit through, and the earlier hook runs', forced.status === 0 && lines(priorMark).length === 2, forced.stdout + forced.stderr);
+  commit(repo, 'long.txt', 'a line of this file\n'.repeat(40));
+  gitRun(repo, ['mv', 'long.txt', 'renamed.txt']);
+  const renamed = commit(repo, 'renamed.txt', `${'a line of this file\n'.repeat(40)}token = ${TOKEN}\n`);
+  check('plain repo: a renamed file is read too', renamed.status !== 0 && /renamed\.txt/.test(renamed.stderr), renamed.stdout + renamed.stderr);
+  gitRun(repo, ['reset', '-q', '--hard']);
   // pre-push: the refs reach the earlier hook too.
   const bare = path.join(tmp, 'remote.git');
   git(tmp, 'init', '-q', '--bare', bare);

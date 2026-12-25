@@ -125,6 +125,8 @@ function mcpBlock({ core, ws, transport = 'http', mcpUrl }, current) {
   const keep = Object.entries(current.raw || {}).filter(([k]) => !managed.has(k)).flatMap(([, lines]) => lines.map((l) => l.replace(/\r$/, '')));
   const startup = Math.max(STARTUP_TIMEOUT, Number.isInteger(current.values?.startup_timeout_sec) ? current.values.startup_timeout_sec : 0);
   const tool = Math.max(TOOL_TIMEOUT, Number.isInteger(current.values?.tool_timeout_sec) ? current.values.tool_timeout_sec : 0);
+  // The user's own sub-tables (an approval per tool, headers) stay; only env is Dodd's.
+  const subs = (current.subs || []).filter((s) => s.key !== 'env').flatMap((s) => ['', ...s.lines.map((l) => l.replace(/\r$/, ''))]);
   if (transport === 'stdio') {
     const env = { ...(current.values?.env && typeof current.values.env === 'object' ? current.values.env : {}), DODD_HOME: ws };
     const envLines = Object.entries(env).filter(([, v]) => typeof v === 'string').map(([k, v]) => `${tomlKey(k)} = ${tomlString(v)}`);
@@ -140,6 +142,7 @@ function mcpBlock({ core, ws, transport = 'http', mcpUrl }, current) {
         '',
         '[mcp_servers.dodd.env]',
         ...envLines,
+        ...subs,
       ],
     };
   }
@@ -152,6 +155,7 @@ function mcpBlock({ core, ws, transport = 'http', mcpUrl }, current) {
       `startup_timeout_sec = ${startup}`,
       `tool_timeout_sec = ${tool}`,
       ...keep,
+      ...subs,
     ],
   };
 }
@@ -191,7 +195,7 @@ function pieceMcp(ctx) {
   const { text: found, raw, bom } = readUserText(configFile);
   const text = found ?? '';
   if (text && definedInline(text, ['mcp_servers'], 'dodd') && !tableRange(splitLines(text), MCP_TABLE)) {
-    return { piece: 'mcp', state: 'fail', reason: 'unsupported', detail: `dodd is defined inline or with dotted keys in ${configFile}; remove that entry and rerun` };
+    return { piece: 'mcp', state: 'fail', reason: 'unsupported', detail: `mcp_servers, or dodd in it, is defined inline or with dotted keys in ${configFile}; write it as [mcp_servers.<name>] tables and rerun` };
   }
   const table = readTable(text, MCP_TABLE);
   const drift = table.found ? mcpDrift(table, ctx) : ['not registered'];
