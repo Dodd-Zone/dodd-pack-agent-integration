@@ -3,7 +3,7 @@
 // terminal. pre-commit refuses staged additions that look like a secret (token shapes, private
 // keys); pre-push refuses an update of a protected branch (the git guard's list).
 //
-// Owner decision 23A: on by default in the workspace repository, opt-in per project repository
+// On by default in the workspace repository, opt-in per project repository
 // (`agent-sync git-checks --repo <dir>`). An existing hook keeps working:
 //   - a repository whose core.hooksPath is set belongs to a hook manager (husky and the like).
 //     Dodd installs nothing there and says how to call the checks from the manager instead.

@@ -48,7 +48,7 @@ and links each approved copy's folder. The pack checks no digests and approves n
 
 The Antigravity plugin holds the core's own plugin skills (release bytes), as before.
 
-**Known difference (owner decision Q71).** A session started *inside* the workspace loads
+**Known difference.** A session started *inside* the workspace loads
 `.claude/skills` and `.agents/skills` from the working files itself; Dodd does not deliver
 those and cannot hold them at the approved version. Dodd reports the difference (session start,
 Review, doctor).
@@ -118,7 +118,7 @@ DODD_CORE_ROOT=<core> node <pack>/bin/agent-sync.mjs git-checks [--repo <dir>] [
 In PowerShell, set `$env:DODD_CORE_ROOT = "<core>"` first. `<core>` is the core folder that
 `start.bat` names (`DODD_CORE`).
 
-**Where they go** (owner decision 23A):
+**Where they go:**
 
 - **The workspace repository: by default.** A full sync (`dodd sync <host>` with no `--only`)
   sets them up and prints one line on stderr. `agent-sync git-checks --uninstall` turns them
