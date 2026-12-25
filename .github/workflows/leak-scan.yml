@@ -1,0 +1,16 @@
+name: Leak scan
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  leak-scan:
+    uses: Dodd-Zone/.github/.github/workflows/leak-scan.yml@2e0dddd59128641d30bc72f1db8fad46eeff2a60
+    secrets:
+      LEAK_SCAN_DENYLIST: ${{ secrets.LEAK_SCAN_DENYLIST }}
