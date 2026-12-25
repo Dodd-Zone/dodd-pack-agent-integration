@@ -18,7 +18,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readRecords, writeRecords } from './registrations.mjs';
+import { readRecords, withRecordsLock, writeRecords } from './registrations.mjs';
 
 export const HOOKS = ['pre-commit', 'pre-push'];
 export const MARK = '# dodd-git-checks 1';
@@ -137,7 +137,11 @@ export function planGitChecks({ repo, ws, core, uninstall = false, checker = CHE
 export function applyGitChecks(plan, { core, ws, checker = CHECKER }) {
   for (const h of plan.hooks) {
     const priorFile = `${h.file}${PRIOR}`;
-    if (h.action === 'chain') fs.renameSync(h.file, priorFile);
+    if (h.action === 'chain') {
+      // Dodd's own hook in the place of the user's would call itself without end.
+      if (fs.existsSync(priorFile) || read(h.file)?.includes(MARK)) throw new Error(`another run changed ${h.file} meanwhile; run this again`);
+      fs.renameSync(h.file, priorFile);
+    }
     if (['install', 'update', 'chain'].includes(h.action)) {
       fs.mkdirSync(path.dirname(h.file), { recursive: true });
       const tmp = `${h.file}.dodd-tmp-${process.pid}`;
@@ -163,33 +167,42 @@ const same = (a, b) => norm(a) === norm(b);
  * turned off with --uninstall. Returns { exit, repos: [plan + { state after }] }.
  */
 export function runGitChecks({ ws, core, repo = null, mode = 'apply', uninstall = false, auto = false }) {
-  const records = readRecords(ws);
-  const git = { workspace: records.git.workspace ?? 'on', repos: Array.isArray(records.git.repos) ? records.git.repos : [] };
+  const chosen = ({ git }) => ({ workspace: git.workspace ?? 'on', repos: Array.isArray(git.repos) ? git.repos : [] });
+  const git = chosen(readRecords(ws));
   if (auto && git.workspace === 'off') return { exit: 0, repos: [] };
   const targets = repo ? [path.resolve(repo)] : auto ? [ws] : [ws, ...git.repos];
   const out = [];
-  for (const target of targets) {
+  const install = (target) => {
     const plan = planGitChecks({ repo: target, ws, core, uninstall });
-    if (mode === 'apply' && plan.state === 'change') {
-      try {
-        applyGitChecks(plan, { core, ws });
-        plan.state = 'changed';
-      } catch (e) {
-        Object.assign(plan, { state: 'fail', reason: 'write', detail: e.message });
-      }
-    } else if (mode === 'check' && plan.state === 'change') plan.state = 'drift';
+    if (plan.state !== 'change') return plan;
+    try {
+      applyGitChecks(plan, { core, ws });
+      plan.state = 'changed';
+    } catch (e) {
+      Object.assign(plan, { state: 'fail', reason: 'write', detail: e.message });
+    }
+    return plan;
+  };
+  for (const target of targets) {
+    // Planned and written under the lock: another run in between would leave a plan that is no longer true.
+    const plan = mode === 'apply' ? withRecordsLock(ws, () => install(target)) : planGitChecks({ repo: target, ws, core, uninstall });
+    if (mode === 'check' && plan.state === 'change') plan.state = 'drift';
     else if (mode === 'dry-run' && plan.state === 'change') plan.state = 'would change';
     out.push(plan);
   }
   if (mode === 'apply' && !auto) {
-    for (const target of targets) {
-      const isWs = same(target, ws);
-      if (isWs) git.workspace = uninstall ? 'off' : 'on';
-      else if (uninstall) git.repos = git.repos.filter((r) => !same(r, target));
-      else if (!git.repos.some((r) => same(r, target))) git.repos.push(path.resolve(target));
-    }
-    records.git = git;
-    writeRecords(ws, records);
+    withRecordsLock(ws, () => {
+      // Read again: another run may have added a repository or a home meanwhile.
+      const records = readRecords(ws);
+      const now = chosen(records);
+      for (const target of targets) {
+        const isWs = same(target, ws);
+        if (isWs) now.workspace = uninstall ? 'off' : 'on';
+        else if (uninstall) now.repos = now.repos.filter((r) => !same(r, target));
+        else if (!now.repos.some((r) => same(r, target))) now.repos.push(path.resolve(target));
+      }
+      writeRecords(ws, { ...records, git: now });
+    });
   }
   const bad = out.some((p) => p.state === 'fail') || (mode === 'check' && out.some((p) => p.state === 'drift'));
   return { exit: bad ? 1 : 0, repos: out };

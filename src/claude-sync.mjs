@@ -76,6 +76,9 @@ function runsStatusline(command, coreDir, platform) {
 /** Build the statusLine command, wrapping `existingCmd` when one is already configured. */
 export function buildStatuslineCommand({ coreDir = DEFAULT_CORE, existingCmd = null, platform = process.platform } = {}) {
   const script = quoteShellArg(statuslineScript(coreDir), platform);
+  // Another core's statusline.mjs: what it wraps is the user's own line, and goes along.
+  const wrapped = isDoddStatusline(existingCmd) && /^node\s+(?:"[^"]*|'(?:[^']|'\\'')*|[^\s"']*)[/\\]ops[/\\]scripts[/\\]statusline\.mjs["']?\s+(--wrap\s[\s\S]+)$/.exec(existingCmd);
+  if (wrapped) return `node ${script} ${wrapped[1]}`;
   if (existingCmd && !isDoddStatusline(existingCmd)) {
     return `node ${script} --wrap ${quoteWrapped(existingCmd, coreDir, platform)}`;
   }
@@ -133,7 +136,8 @@ export function planStatuslineChange({ claudeDir, coreDir = DEFAULT_CORE, platfo
 
   if (undo) {
     const backup = readUserJson(backupPath).value;
-    if (!isDoddStatusline(before?.command) && !backup) {
+    // A status line that is no longer Dodd's is the user's later choice: it stays.
+    if (!isDoddStatusline(before?.command) && (before || !backup)) {
       return { action: "noop", reason: "not-configured", settingsPath, backupPath, before, after: before };
     }
     const after = backup && "hadStatusLine" in backup ? (backup.hadStatusLine ? backup.statusLine : null) : null;
@@ -154,7 +158,8 @@ export function applyStatuslinePlan(plan) {
   assertUnchanged(plan.settingsPath, plan.raw);
   const next = { ...plan.settings };
   if (plan.action === "update") {
-    writeAtomic(plan.backupPath, {
+    // Dodd's own line under another core is not what the user had: the first copy stays.
+    if (!isDoddStatusline(plan.before?.command) || !fs.existsSync(plan.backupPath)) writeAtomic(plan.backupPath, {
       savedAt: new Date().toISOString(),
       hadStatusLine: plan.before !== null,
       statusLine: plan.before,

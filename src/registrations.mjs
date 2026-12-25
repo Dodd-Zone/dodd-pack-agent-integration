@@ -28,7 +28,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isAttached } from './lib/attach.mjs';
 import { codexHomeOf } from './codex-sync.mjs';
-import { claudeJsonPathFor } from './claude-sync.mjs';
+import { claudeJsonPathFor, isDoddStatusline } from './claude-sync.mjs';
 import { assertUnchanged, readUserJson, readUserText } from './lib/user-file.mjs';
 import { eolOf, replaceTable, splitLines, tableRange, writeFileAtomic } from './lib/codex-toml.mjs';
 
@@ -106,6 +106,57 @@ export function readRecords(ws) {
   return { version: 1, homes: v.homes && typeof v.homes === 'object' ? v.homes : {}, git: v.git && typeof v.git === 'object' ? v.git : {} };
 }
 export const writeRecords = (ws, records) => writeFileAtomic(recordFile(ws), renderJson(records), { own: true });
+
+function mtimeOf(file) {
+  try {
+    return fs.statSync(file).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+/** Remove the lock a killed run left: one run at a time, and only while it is still that lock. */
+function removeLeftLock(lock, made) {
+  const turn = `${lock}.stale`;
+  try {
+    fs.closeSync(fs.openSync(turn, 'wx'));
+  } catch {
+    return; // another run removes it
+  }
+  try {
+    if (mtimeOf(lock) === made) fs.rmSync(lock, { force: true });
+  } finally {
+    fs.rmSync(turn, { force: true });
+  }
+}
+
+/**
+ * Run `fn` while no other sync writes the records: `dodd sync` of two harnesses at once would else
+ * lose one home's record, and its uninstall would find nothing to put back. A lock older than 30 s
+ * is left from a killed run.
+ */
+export function withRecordsLock(ws, fn) {
+  const lock = `${recordFile(ws)}.lock`;
+  fs.mkdirSync(stateDir(ws), { recursive: true });
+  for (let n = 0; ; n++) {
+    try {
+      fs.closeSync(fs.openSync(lock, 'wx'));
+      break;
+    } catch (e) {
+      // Windows answers EPERM while another process removes the file.
+      const made = mtimeOf(lock);
+      if (!['EEXIST', 'EPERM', 'EBUSY'].includes(e.code) || (!made && n >= 40)) throw e;
+      if (n >= 800) throw new Error(`another sync is writing ${recordFile(ws)}; run this again. If none is running, delete ${lock} and ${lock}.stale`);
+      if (made && Date.now() - made > 30_000) removeLeftLock(lock, made);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    fs.rmSync(lock, { force: true });
+  }
+}
 
 // ---- the units ----
 
@@ -225,7 +276,11 @@ function capture(ws, harness, where) {
  * Record a home's prior state before an apply run, once: a home with a record keeps it (it is
  * what was there before the pack's first write). Returns { key, recorded }.
  */
-export function recordPrior({ ws, harness, argv, env = process.env }) {
+export function recordPrior(opts) {
+  return withRecordsLock(opts.ws, () => recordPriorLocked(opts));
+}
+
+function recordPriorLocked({ ws, harness, argv, env = process.env }) {
   const where = homeOf(harness, argv, env);
   const key = keyOf(harness, where.home);
   const records = readRecords(ws);
@@ -271,7 +326,7 @@ export function uninstall({ ws, harness, argv, env = process.env, mode = 'apply'
       // It stays a failure, so the record is kept for the next try.
       return units.push({ unit, state: 'fail', detail: `${detail}: ${e.message}` });
     }
-    if (same) return units.push({ unit, state: 'ok', detail: `${detail}: already as before` });
+    if (same) return units.push({ unit, state: 'ok', detail: `${detail}: ${same === true ? 'already as before' : same}` });
     if (mode !== 'apply') return units.push({ unit, state: 'would restore', detail });
     try {
       apply();
@@ -342,13 +397,19 @@ export function uninstall({ ws, harness, argv, env = process.env, mode = 'apply'
       putBack(where.claudeJson, next, layout.claudeJson);
     });
     const settingsFile = path.join(home, 'settings.json');
+    let was = prior.statusLine;
     step('statusline', () => {
-      if (!prior.statusLine) return true;
+      if (!was) return true;
+      // One chosen after the first sync and wrapped by a later one: claude-sync's copy holds it.
+      const copy = ifReadable(() => readJson(path.join(home, 'state', 'statusline-backup.json')).value);
+      if (copy?.hadStatusLine && copy.savedAt > rec.recordedAt && !isDoddStatusline(copy.statusLine?.command)) was = { has: true, value: copy.statusLine };
       const sl = jsonKey(settingsFile, 'statusLine');
-      return sl.has === prior.statusLine.has && JSON.stringify(sl.value) === JSON.stringify(prior.statusLine.value);
+      if (sl.has === was.has && JSON.stringify(sl.value) === JSON.stringify(was.value)) return true;
+      // Another one the user chose after the sync stays.
+      return sl.has && !isDoddStatusline(sl.value?.command) && 'kept: you chose it later';
     }, `statusLine in ${settingsFile}`, () => {
       const next = { ...(readJson(settingsFile).value ?? {}) };
-      if (prior.statusLine.has) next.statusLine = prior.statusLine.value;
+      if (was.has) next.statusLine = was.value;
       else delete next.statusLine;
       putBack(settingsFile, next, layout.settings);
     });
@@ -375,8 +436,11 @@ export function uninstall({ ws, harness, argv, env = process.env, mode = 'apply'
   }
   const failed = units.some((u) => u.state === 'fail');
   if (mode === 'apply' && !failed) {
-    delete records.homes[key];
-    writeRecords(ws, records);
+    withRecordsLock(ws, () => {
+      const now = readRecords(ws);
+      delete now.homes[key];
+      writeRecords(ws, now);
+    });
     if (prior.plugin?.copy) fs.rmSync(path.join(ws, ...prior.plugin.copy.split('/')), { recursive: true, force: true });
   }
   const pending = units.some((u) => u.state === 'would restore');

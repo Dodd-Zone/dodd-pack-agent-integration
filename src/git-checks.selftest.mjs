@@ -6,14 +6,14 @@
 // Every commit and push goes through Git's own hook runner. Temporary folders only.
 //
 //   DODD_CORE_ROOT=<core checkout> node src/git-checks.selftest.mjs
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CORE_ROOT, importCore, protectedBranches, pushRepos } from './core.mjs';
 import { protectedUpdates, secretFindings } from '../bin/git-check.mjs';
-import { MARK, applyGitChecks, planGitChecks } from './git-checks.mjs';
+import { MARK, applyGitChecks, planGitChecks, runGitChecks } from './git-checks.mjs';
 import { EXTRA_SECRETS } from './secret-rules.mjs';
 import crypto from 'node:crypto';
 
@@ -191,6 +191,64 @@ try {
   check('plain repo: uninstall puts the earlier hooks back byte for byte', off.status === 0 && digest(hooksDir(repo)) === hooksBefore, off.stdout + off.stderr);
   const rec = JSON.parse(fs.readFileSync(path.join(fx.ws, '.dodd', 'packs', 'agent-integration', 'registrations.json'), 'utf8'));
   check('plain repo: its opt-in is dropped from the record', !(rec.git.repos ?? []).length, JSON.stringify(rec.git));
+
+  // Two repositories opted in at once: the second run starts and ends after the first read the record.
+  const pair = ['first', 'second'].map((n) => path.join(tmp, `${n}-at-once`));
+  for (const r of pair) git(tmp, 'init', '-q', '-b', 'main', r);
+  const opt = (r, uninstall = false) => runGitChecks({ ws: fx.ws, core: CORE_ROOT, repo: r, uninstall });
+  const open = fs.openSync;
+  fs.openSync = (f, ...rest) => {
+    if (String(f).endsWith('registrations.json.lock')) {
+      fs.openSync = open;
+      opt(pair[1]);
+    }
+    return open(f, ...rest);
+  };
+  opt(pair[0]);
+  fs.openSync = open;
+  const both = JSON.parse(fs.readFileSync(path.join(fx.ws, '.dodd', 'packs', 'agent-integration', 'registrations.json'), 'utf8')).git.repos ?? [];
+  check('two repositories opted in at once: the record keeps both', both.length === 2, JSON.stringify(both));
+  for (const r of pair) opt(r, true);
+
+  // Two runs on one repository: the second starts between the first one's plan and its rename.
+  const own = '#!/bin/sh\n# the user\'s own\nexit 0\n';
+  const shared = (name) => {
+    const dir = path.join(tmp, name);
+    git(tmp, 'init', '-q', '-b', 'main', dir);
+    const hook = path.join(hooksDir(dir), 'pre-commit');
+    fs.mkdirSync(path.dirname(hook), { recursive: true });
+    fs.writeFileSync(hook, own, { mode: 0o755 });
+    const kept = () => fs.existsSync(`${hook}.dodd-prior`) && fs.readFileSync(`${hook}.dodd-prior`, 'utf8') === own && fs.readFileSync(hook, 'utf8').includes(MARK);
+    return { dir, hook, kept };
+  };
+  const one = shared('shared repo');
+  let other;
+  const rename = fs.renameSync;
+  fs.renameSync = (...a) => {
+    fs.renameSync = rename;
+    const child = spawn(process.execPath, [BIN, 'git-checks', '--ws', fx.ws, '--repo', one.dir], { env, stdio: 'ignore' });
+    other = new Promise((resolve) => child.on('close', resolve));
+    // It ends now, or it waits for this run.
+    for (let n = 0; n < 40 && !(fs.existsSync(path.join(hooksDir(one.dir), 'pre-push')) && fs.existsSync(`${one.hook}.dodd-prior`)); n++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    return rename(...a);
+  };
+  const first = opt(one.dir);
+  fs.renameSync = rename;
+  await other;
+  check("two runs on one repository: the user's own hook is kept, and Dodd's calls it", one.kept(), JSON.stringify(first));
+  // From another workspace, which has a lock of its own: the plan is no longer true, and nothing is written.
+  const two = shared('shared by two workspaces');
+  const otherWs = path.join(tmp, 'other-workspace');
+  fs.mkdirSync(path.join(otherWs, 'content'), { recursive: true });
+  const plan = planGitChecks({ repo: two.dir, ws: fx.ws, core: CORE_ROOT });
+  runGitChecks({ ws: otherWs, core: CORE_ROOT, repo: two.dir });
+  let stopped = '';
+  try {
+    applyGitChecks(plan, { core: CORE_ROOT, ws: fx.ws });
+  } catch (e) {
+    stopped = e.message;
+  }
+  check("two workspaces on one repository: a plan that is no longer true stops, and the user's hook is kept", two.kept() && /run this again/.test(stopped), stopped);
 
   // ---------------------------------------------------------------- the workspace: on by default, off stays off, projects only by opt-in
   git(fx.ws, 'init', '-q', '-b', 'main');

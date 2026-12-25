@@ -163,6 +163,33 @@ try {
   const restored = JSON.parse(fs.readFileSync(path.join(c2, "settings.json"), "utf8"));
   check("undo: restores exact previous statusLine", restored.statusLine.command === "npx -y ccstatusline@latest" && restored.statusLine.padding === 0, restored);
 
+  // The core moves to another folder: the user's own line stays wrapped, and undo still knows it.
+  const lineNow = () => JSON.parse(fs.readFileSync(path.join(c2, "settings.json"), "utf8")).statusLine;
+  for (const coreDir of ["/opt/a b/one", "/opt/two"]) applyStatuslinePlan(planStatuslineChange({ claudeDir: c2, coreDir, platform: "linux" }));
+  check("a moved core keeps the wrapped status line", lineNow().command === buildStatuslineCommand({ coreDir: "/opt/two", existingCmd: "npx -y ccstatusline@latest", platform: "linux" }), lineNow());
+  const onWindows = (coreDir, existingCmd) => buildStatuslineCommand({ coreDir, existingCmd, platform: "win32" });
+  check("also between Windows paths, with and without a space", onWindows("C:/two", onWindows("C:/a b/one", "npx -y line")) === onWindows("C:/two", "npx -y line"), onWindows("C:/two", onWindows("C:/a b/one", "npx -y line")));
+  applyStatuslinePlan(planStatuslineChange({ claudeDir: c2, coreDir: "/opt/two", undo: true }));
+  check("undo after a move gives the user's own status line", lineNow().command === "npx -y ccstatusline@latest", lineNow());
+
+  // Dodd's line inside a command of the user's: nothing is cut out of the middle of it.
+  const inside = buildStatuslineCommand({ coreDir: "/opt/two", existingCmd: `bash -c 'node "/opt/one/ops/scripts/statusline.mjs" --wrap "npx line"'`, platform: "linux" });
+  check("Dodd's line inside another command leaves no open quote", inside === "node /opt/two/ops/scripts/statusline.mjs", inside);
+  const quoted = (coreDir, existingCmd) => buildStatuslineCommand({ coreDir, existingCmd, platform: "linux" });
+  check("a core path with a quote in it keeps the wrapped line", quoted("/opt/two", quoted("/opt/it's one", "npx 'my line'")) === quoted("/opt/two", "npx 'my line'"), quoted("/opt/two", quoted("/opt/it's one", "npx 'my line'")));
+
+  // Another status line the user chose after the sync is not taken back.
+  fs.rmSync(path.join(c2, "state"), { recursive: true, force: true });
+  fs.writeFileSync(path.join(c2, "settings.json"), JSON.stringify({ statusLine: { type: "command", command: "npx -y ccstatusline@latest" } }));
+  applyStatuslinePlan(planStatuslineChange({ claudeDir: c2, coreDir: "/opt/two", platform: "linux" }));
+  fs.writeFileSync(path.join(c2, "settings.json"), JSON.stringify({ statusLine: { type: "command", command: "~/my-line.sh" } }));
+  applyStatuslinePlan(planStatuslineChange({ claudeDir: c2, coreDir: "/opt/two", undo: true }));
+  check("undo keeps a status line chosen after the sync", lineNow()?.command === "~/my-line.sh", lineNow() ?? "removed");
+  // Removed altogether: undo still brings the earlier one back.
+  fs.writeFileSync(path.join(c2, "settings.json"), "{}");
+  applyStatuslinePlan(planStatuslineChange({ claudeDir: c2, coreDir: "/opt/two", undo: true }));
+  check("undo after the user removed the status line gives the earlier one", lineNow()?.command === "npx -y ccstatusline@latest", lineNow() ?? "none");
+
   // 4. claude-sync.mjs MCP registration: HTTP default, preserves other servers, stdio->HTTP migration, undo, --stdio
   const c3 = path.join(tmp, "claude3");
   const cj = path.join(tmp, "claude3.json");
