@@ -4,6 +4,16 @@ Agent-integration pack (`Dodd-Zone/dodd-pack-agent-integration`). Each release h
 
 ## Unreleased
 
+## 0.3.2 (2026-12-25)
+
+- **Fixed:** The syncs no longer replace a settings file of Claude Code or Codex that they can't read with Dodd's entry alone
+- **Fixed:** Your own settings under Dodd's keys survive: Codex's config.toml stays valid, and detach puts back what was there before
+- **Fixed:** Your own status line in Claude Code survives an uninstall and a move of the core
+
+### Upgrade notes
+
+None.
+
 ## 0.3.1 (2026-12-24)
 
 - **Changed:** Support Dodd 0.66.x — host.core is >=0.60.0 <0.67.0. The minimum core version is unchanged.
