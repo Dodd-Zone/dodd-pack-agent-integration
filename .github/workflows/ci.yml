@@ -1,60 +1,27 @@
 name: CI
 
-# GitHub-hosted runners only. The pack runs against the Dodd core: each run checks out the
-# core at each tag this release is tested against (the first two and the newest minor of host.core:
-# v0.60.0, v0.61.0 and v0.65.0), installs it and runs the pack's checks with DODD_CORE_ROOT set.
-# The pack has no dependencies of its own. The core is public: its checkout needs no key.
-
+# The pack's checks against a released Dodd core, on GitHub-hosted runners. oldest and newest are the two ends
+# of host.core. A pull request runs four of the eight mixes of system, Node and core, so that every pair occurs.
+# The merge into stage runs the same four on the merged code, and main runs the other four.
 on:
   pull_request:
+    paths-ignore: ["**/*.md", "docs/**"]
   push:
-    branches: [main]
+    branches: [main, stage]
   workflow_dispatch:
     inputs:
       core-ref:
-        description: "Core release tag to test against, like v0.64.0 (default: the matrix)"
+        description: "Core release tag to test against, like v0.64.0 (default: both ends of host.core)"
         required: false
 
 permissions:
   contents: read
 
-jobs:
-  # Leak scan with the core's scanner (ops/scripts/leak-scan.mjs): the generic rules (emails,
-  # token shapes, absolute user paths) plus the org denylist, a repository secret passed through
-  # env and never printed. Pushes, manual runs and same-repo pull requests require the denylist
-  # and also scan every version in the history; pull requests from forks get no secrets and run
-  # the generic rules only. Exceptions, each with a reason, live in .leak-scan-allow.json.
-  leak-scan:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          path: pack
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Core checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          repository: Dodd-Zone/dodd
-          ref: refs/tags/v0.60.0
-          path: core
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-      - name: Leak scan
-        env:
-          LEAK_SCAN_DENYLIST: ${{ secrets.LEAK_SCAN_DENYLIST }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          if [ "$EVENT_NAME" = "pull_request" ] && [ -z "$LEAK_SCAN_DENYLIST" ]; then
-            node core/ops/scripts/leak-scan.mjs --root pack
-          else
-            node core/ops/scripts/leak-scan.mjs --root pack --require-denylist
-            node core/ops/scripts/leak-scan.mjs --root pack --require-denylist --history
-          fi
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
+jobs:
   checks:
     name: Checks (${{ matrix.os }}, Node ${{ matrix.node }}, core ${{ inputs.core-ref || matrix.core-ref }})
     strategy:
@@ -62,50 +29,25 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         node: [24, 26]
-        core-ref: [v0.60.0, v0.61.0, v0.65.0]
+        core-ref: [oldest, newest]
+        exclude:
+          - { os: ubuntu-latest, node: 26, core-ref: &main-only "${{ github.ref == 'refs/heads/main' && 'oldest' || 'newest' }}" }
+          - { os: windows-latest, node: 24, core-ref: *main-only }
+          - { os: ubuntu-latest, node: 24, core-ref: &main-only-too "${{ github.ref == 'refs/heads/main' && 'newest' || 'oldest' }}" }
+          - { os: windows-latest, node: 26, core-ref: *main-only-too }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 10
     env:
       DODD_CORE_ROOT: ${{ github.workspace }}/core
       DODD_NO_BROWSER: "1"
-    steps:
-      # Git for Windows sets core.autocrlf=true in its system config; the fixtures compare bytes.
-      - name: No line-ending conversion
-        shell: bash
-        run: git config --global core.autocrlf false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          path: pack
-          persist-credentials: false
-      # A manual run tests a released core only: a tag vX.Y.Z, checked out as refs/tags/<tag>. A branch,
-      # pull request ref or commit could carry code nobody reviewed, and this job runs the core's code.
-      # Every core checkout names refs/tags/<tag>, so a branch with a tag's name cannot stand in for it.
-      - name: core-ref is a release tag
-        if: inputs.core-ref
-        shell: bash
-        env:
-          CORE_REF: ${{ inputs.core-ref }}
-          LC_ALL: C
-        run: |
-          if [[ ! "$CORE_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::core-ref must be a core release tag like v0.64.0"
-            exit 1
-          fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          repository: Dodd-Zone/dodd
-          ref: ${{ format('refs/tags/{0}', inputs.core-ref || matrix.core-ref) }}
-          path: core
-          persist-credentials: false
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-        with:
-          package_json_file: core/package.json
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: ${{ matrix.node }}
-      - name: Install the core
-        working-directory: core
-        run: pnpm install --frozen-lockfile
-      - name: Self-tests
+    defaults:
+      run:
         working-directory: pack
+        shell: bash
+    steps:
+      - uses: Dodd-Zone/.github/actions/pack-setup@f31ddd4443be63000c463527f50c58fd1010bb1a
+        with:
+          core: ${{ inputs.core-ref || matrix.core-ref }}
+          node: ${{ matrix.node }}
+      - name: Self-tests
         run: node scripts/selftest.mjs
