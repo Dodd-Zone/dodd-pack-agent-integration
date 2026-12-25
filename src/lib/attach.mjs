@@ -59,6 +59,10 @@ const canon = (p) => {
 export const samePath = (a, b) => typeof a === 'string' && typeof b === 'string' && canon(a) === canon(b);
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+// One order for every attach, so a run that stops at any write, or fails, can be taken back: the note, the
+// record, then the home, then the note without `run`. Until that last write `run` in the note says what the
+// run before had written. So a value in the home is Dodd's when the record or `run` names it, and the note
+// then holds what the user had there; any other value is the user's own.
 /** What Dodd wrote: the record, or, after a run that was cut off, the value of the run before it where `is` finds it still there. */
 const written = (rec, run, is) => {
   const last = isObj(run) ? run : {};
@@ -583,8 +587,8 @@ export function planAttach(opts) {
   const stateChanged = detach ? prev !== null : lf(prev ?? '') !== nextState;
   const noteText = (note) => (!detach && Object.keys(note).length ? `${JSON.stringify(note, null, 2)}\n` : null);
   const lastText = noteText(settings.before);
-  // While an attach changes what an earlier one wrote, the note also holds what that one wrote.
-  const redo = recorded && (before.run || base.steps.some((s) => s.state === 'change' && s.what !== h.instructions));
+  // Also when only the record changes: an entry leaves the note after it left the record.
+  const redo = recorded && (before.run || stateChanged || base.steps.some((s) => s.state === 'change' && s.what !== h.instructions));
   const beforeStep = (beforeText) => ({
     what: BEFORE_FILE,
     state: 'change',
