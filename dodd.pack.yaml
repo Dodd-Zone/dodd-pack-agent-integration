@@ -1,6 +1,6 @@
 schema: dodd.pack/1
 id: agent-integration
-version: 0.3.1
+version: 0.3.2
 label: Agent integration
 description: Sets up Claude Code, Codex and Antigravity homes for a Dodd workspace (the `dodd sync <host>` command), records what each home had so --uninstall can put it back, and installs Dodd's Git checks (on by default in the workspace, opt-in per project repository).
 packApi: 1

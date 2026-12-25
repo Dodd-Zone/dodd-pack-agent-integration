@@ -21,12 +21,18 @@ export function eolOf(text) {
   return /\r\n/.test(text) ? '\r\n' : '\n';
 }
 
+// In a file with Windows line endings and no final newline, a line added at the end would leave a
+// '\r' without its '\n', which is no valid TOML. So every line gets its '\r' for the edit, and the
+// last one gives it back.
+const linesToEdit = (text) => (text === '' ? [] : splitLines(eolOf(text) === '\r\n' && !/[\r\n]$/.test(text) ? `${text}\r` : text));
+const joinEdited = (lines) => lines.join('\n').replace(/\r$/, '');
+
 /**
  * Advance the multi-line string state across one line. Returns the state at the
  * end of the line: null (outside strings), '"""' or "'''". Single-line strings
- * and comments end with the line.
+ * and comments end with the line. `count.depth` follows the open brackets.
  */
-function scanLine(line, state) {
+function scanLine(line, state, count = null) {
   let i = 0;
   while (i < line.length) {
     if (state) {
@@ -61,9 +67,20 @@ function scanLine(line, state) {
       i = end < 0 ? line.length : end + 1;
       continue;
     }
+    if (count && (c === '[' || c === '{')) count.depth++;
+    if (count && (c === ']' || c === '}')) count.depth--;
     i++;
   }
   return state;
+}
+
+/** The last line of the value that starts on line `at`: a list or a string can go on over several. */
+function lastLineOf(lines, at, to) {
+  const count = { depth: 0 };
+  let end = at;
+  let state = scanLine(lines[at].replace(/\r$/, ''), null, count);
+  while ((state || count.depth > 0) && end + 1 < to) state = scanLine(lines[++end].replace(/\r$/, ''), state, count);
+  return end;
 }
 
 function isEscaped(line, at) {
@@ -126,13 +143,14 @@ function parseBasic(s, i) {
   return { value, end: j + 1 };
 }
 
-/** Every table header outside multi-line strings: { index, path, array }. */
+/** Every table header outside multi-line strings and lists: { index, path, array }. */
 export function tomlHeaders(lines) {
   const headers = [];
   let state = null;
+  const open = { depth: 0 };
   lines.forEach((raw, index) => {
     const line = raw.replace(/\r$/, '');
-    if (!state) {
+    if (!state && open.depth <= 0) {
       const m = /^\s*(\[\[?)/.exec(line);
       if (m) {
         const array = m[1] === '[[';
@@ -144,7 +162,7 @@ export function tomlHeaders(lines) {
         }
       }
     }
-    state = scanLine(line, state);
+    state = scanLine(line, state, open);
   });
   return headers;
 }
@@ -232,7 +250,7 @@ function setPath(obj, keys, value) {
 
 /**
  * Read the key/value lines of lines[from, to) into an object. `raw` keeps each
- * top-level key's original line, so keys this tool does not manage can be
+ * top-level key's original lines, so keys this tool does not manage can be
  * written back unchanged. Unsupported values are recorded in `unreadable`.
  */
 export function readKeyValues(lines, from, to) {
@@ -248,7 +266,9 @@ export function readKeyValues(lines, from, to) {
       continue;
     }
     const v = parseValue(line, k.end + 1);
-    (raw[k.path[0]] ??= []).push(lines[i]);
+    const last = lastLineOf(lines, i, to);
+    (raw[k.path[0]] ??= []).push(...lines.slice(i, last + 1));
+    i = last;
     if (!v || !/^\s*(#.*)?$/.test(line.slice(v.end))) {
       unreadable.push(k.path.join('.'));
       continue;
@@ -260,20 +280,27 @@ export function readKeyValues(lines, from, to) {
 
 /**
  * Read one table and its sub-tables into a plain object: { found, values, raw,
- * unreadable, range }. Sub-table values are nested under their keys.
+ * unreadable, range, subs }. Sub-table values are nested under their keys; `subs` holds each
+ * sub-table's own lines: [{ key, lines }].
  */
 export function readTable(text, tablePath) {
   const lines = splitLines(text);
   const range = tableRange(lines, tablePath);
-  if (!range) return { found: false, values: {}, raw: {}, unreadable: [], range: null };
+  if (!range) return { found: false, values: {}, raw: {}, unreadable: [], range: null, subs: [] };
   const headers = tomlHeaders(lines).filter((h) => h.index >= range.start && h.index < range.end);
   const values = {};
   let raw = {};
   const unreadable = [];
+  const subs = [];
   headers.forEach((h, n) => {
     const to = n + 1 < headers.length ? headers[n + 1].index : range.end;
     const part = readKeyValues(lines, h.index + 1, to);
     const sub = h.path.slice(tablePath.length);
+    if (sub.length) {
+      let end = to;
+      while (lines[end - 1].trim() === '') end--;
+      subs.push({ key: sub[0], lines: lines.slice(h.index, end) });
+    }
     if (h.array) {
       unreadable.push(`[[${h.path.join('.')}]]`);
       return;
@@ -284,7 +311,7 @@ export function readTable(text, tablePath) {
     } else setPath(values, sub, { ...(getPath(values, sub) || {}), ...part.values });
     unreadable.push(...part.unreadable);
   });
-  return { found: true, values, raw, unreadable, range };
+  return { found: true, values, raw, unreadable, range, subs };
 }
 
 function getPath(obj, keys) {
@@ -306,14 +333,14 @@ export const tomlKey = (k) => (BARE_KEY.test(k) ? k : tomlString(k));
  */
 export function replaceTable(text, tablePath, block) {
   const eol = eolOf(text);
-  const lines = text === '' ? [] : splitLines(text);
+  const lines = linesToEdit(text);
   const rendered = block.map((l) => l + (eol === '\r\n' ? '\r' : ''));
   const range = lines.length ? tableRange(lines, tablePath) : null;
   if (range) {
     const after = lines.slice(range.end);
     // Keep one blank line between the block and a following header.
     const sep = after.length && after.some((l) => l.trim() !== '') && !/^\s*\r?$/.test(after[0]) ? [eol === '\r\n' ? '\r' : ''] : [];
-    return [...lines.slice(0, range.start), ...rendered, ...sep, ...after].join('\n');
+    return joinEdited([...lines.slice(0, range.start), ...rendered, ...sep, ...after]);
   }
   // Append at the end, after one blank line.
   const body = [...lines];
@@ -341,13 +368,13 @@ export function readTopLevel(text, key) {
 export function setTopLevel(text, key, valueToml) {
   const eol = eolOf(text);
   const cr = eol === '\r\n' ? '\r' : '';
-  const lines = text === '' ? [] : splitLines(text);
+  const lines = linesToEdit(text);
   const h = firstHeader(lines);
   const line = `${tomlKey(key)} = ${valueToml}${cr}`;
   for (let i = 0; i < h; i++) {
     const k = parseKey(lines[i].replace(/\r$/, ''), 0);
     if (k && k.path.length === 1 && k.path[0] === key && lines[i].replace(/\r$/, '')[k.end] === '=') {
-      return [...lines.slice(0, i), line, ...lines.slice(i + 1)].join('\n');
+      return joinEdited([...lines.slice(0, i), line, ...lines.slice(i + 1)]);
     }
   }
   if (!lines.length) return `${line}\n`;
@@ -356,20 +383,23 @@ export function setTopLevel(text, key, valueToml) {
   while (at > 0 && /^\s*\r?$/.test(lines[at - 1])) at--;
   const insert = at === 0 && h < lines.length ? [line, cr] : [line];
   if (at > 0 && at === h) insert.push(cr); // directly above a header: keep a blank line
-  return [...lines.slice(0, at), ...insert, ...lines.slice(at)].join('\n');
+  return joinEdited([...lines.slice(0, at), ...insert, ...lines.slice(at)]);
 }
 
 /**
  * Is `name` defined in a form replaceTable cannot edit: an inline table or dotted
- * keys in the parent table, or a dotted key at the top level?
+ * keys in the parent table, a dotted key at the top level, or the parent itself as an inline table?
  */
 export function definedInline(text, parentPath, name) {
   const lines = splitLines(text);
   const range = tableRange(lines, parentPath);
   const check = (from, to, prefix) => {
     for (let i = from; i < to; i++) {
-      const k = parseKey(lines[i].replace(/\r$/, ''), 0);
-      if (k && startsWith(k.path, [...prefix, name])) return true;
+      const line = lines[i].replace(/\r$/, '');
+      const k = parseKey(line, 0);
+      if (!k || line[k.end] !== '=') continue;
+      if ([...prefix, name].every((seg, n) => n >= k.path.length || k.path[n] === seg)) return true;
+      i = lastLineOf(lines, i, to);
     }
     return false;
   };
@@ -392,7 +422,9 @@ const keyLineIndex = (lines, from, to, key) => {
   for (let i = from; i < to; i++) {
     const line = lines[i].replace(/\r$/, '');
     const k = parseKey(line, 0);
-    if (k && k.path.length === 1 && k.path[0] === key && line[k.end] === '=') return i;
+    if (!k || line[k.end] !== '=') continue;
+    if (k.path.length === 1 && k.path[0] === key) return i;
+    i = lastLineOf(lines, i, to);
   }
   return -1;
 };
@@ -403,24 +435,24 @@ const keyLineIndex = (lines, from, to, key) => {
  */
 export function setTableKey(text, tablePath, key, valueToml) {
   const cr = eolOf(text) === '\r\n' ? '\r' : '';
-  const lines = text === '' ? [] : splitLines(text);
+  const lines = linesToEdit(text);
   const own = lines.length ? ownKeysRange(lines, tablePath) : null;
   if (!own) return replaceTable(text, tablePath, [`[${tablePath.map(tomlKey).join('.')}]`, `${tomlKey(key)} = ${valueToml}`]);
   const line = `${tomlKey(key)} = ${valueToml}${cr}`;
   const at = keyLineIndex(lines, own.start, own.end, key);
-  if (at >= 0) return [...lines.slice(0, at), line, ...lines.slice(at + 1)].join('\n');
+  if (at >= 0) return joinEdited([...lines.slice(0, at), line, ...lines.slice(lastLineOf(lines, at, own.end) + 1)]);
   let end = own.end;
   while (end > own.start && /^\s*(#.*)?\r?$/.test(lines[end - 1])) end--;
-  return [...lines.slice(0, end), line, ...lines.slice(end)].join('\n');
+  return joinEdited([...lines.slice(0, end), line, ...lines.slice(end)]);
 }
 
-/** Remove `key` from table `tablePath` (the header stays). Unchanged text when it is not there. */
-export function deleteTableKey(text, tablePath, key) {
-  const lines = text === '' ? [] : splitLines(text);
+/** Remove `key` from table `tablePath` (the header stays), or put `instead` (its earlier lines) there. Unchanged text when it is not there. */
+export function deleteTableKey(text, tablePath, key, instead = []) {
+  const lines = linesToEdit(text);
   const own = lines.length ? ownKeysRange(lines, tablePath) : null;
   if (!own) return text;
   const at = keyLineIndex(lines, own.start, own.end, key);
-  return at < 0 ? text : [...lines.slice(0, at), ...lines.slice(at + 1)].join('\n');
+  return at < 0 ? text : joinEdited([...lines.slice(0, at), ...instead, ...lines.slice(lastLineOf(lines, at, own.end) + 1)]);
 }
 
 /**
@@ -449,11 +481,27 @@ export function resolveWriteTarget(file) {
  * Write a file atomically (temp file, then rename), retrying a busy rename on Windows.
  * A symbolic link is followed and its target written, so the link stays a link.
  */
-export function writeFileAtomic(linkOrFile, data) {
+export function writeFileAtomic(linkOrFile, data, { shared = false, own = false } = {}) {
   const file = resolveWriteTarget(linkOrFile);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, data);
+  // A rewritten file keeps its rights. A new one is the user's alone, unless it is `shared`.
+  // A file of Dodd's `own` (a backup, a record) is always the user's alone.
+  let mode = null;
+  try {
+    mode = own ? 0o600 : fs.statSync(file).mode & 0o777;
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+  }
+  try {
+    fs.writeFileSync(tmp, data, { flag: 'wx', flush: true, ...(mode !== null || !shared ? { mode: 0o600 } : {}) });
+    // Some mounted folders refuse chmod: it is called only when the rights differ.
+    if (mode !== null && (fs.statSync(tmp).mode & 0o777) !== mode) fs.chmodSync(tmp, mode);
+  } catch (e) {
+    // A half-written copy can hold access data: it does not stay.
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
   for (let attempt = 0; ; attempt++) {
     try {
       fs.renameSync(tmp, file);

@@ -34,7 +34,7 @@ const argVal = (argv, name) => {
 const modeOf = (argv) => (argv.includes('--check') ? 'check' : argv.includes('--dry-run') ? 'dry-run' : 'apply');
 
 function workspaceOf(argv, env) {
-  const raw = argVal(argv, '--ws') ?? env.DODD_WORKSPACE_ROOT ?? env.DODD_HOME ?? env.JARVIS_HOME;
+  const raw = argVal(argv, '--ws') ?? env.DODD_WORKSPACE_ROOT ?? env.DODD_HOME;
   return raw && raw.trim() ? path.resolve(raw.trim()) : null;
 }
 
