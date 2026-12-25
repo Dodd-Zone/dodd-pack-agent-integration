@@ -4,7 +4,7 @@ This pack sets up Claude Code, Codex and Antigravity homes for a Dodd workspace.
 three things:
 
 - **Sync.** `dodd sync <claude-code|codex|antigravity>` and the core's sync scripts run this
-  pack's `agent-sync` command while the pack is active (core 0.52 and later). With the pack off
+  pack's `agent-sync` command while the pack is active. With the pack off
   or absent, the core's built-in copy runs. The two copies are the same code, so the home
   looks the same either way.
 - **Uninstall.** `dodd sync <host> --uninstall` puts back what a home had before this pack
@@ -48,10 +48,10 @@ and links each approved copy's folder. The pack checks no digests and approves n
 
 The Antigravity plugin holds the core's own plugin skills (release bytes), as before.
 
-**Known difference (owner decision Q71).** A session started *inside* the workspace loads
+**Known difference.** A session started *inside* the workspace loads
 `.claude/skills` and `.agents/skills` from the working files itself; Dodd does not deliver
 those and cannot hold them at the approved version. Dodd reports the difference (session start,
-Review, doctor). Moving skill sources out of the harness folders is planned for v0.53.
+Review, doctor).
 
 ## Uninstall
 
@@ -118,7 +118,7 @@ DODD_CORE_ROOT=<core> node <pack>/bin/agent-sync.mjs git-checks [--repo <dir>] [
 In PowerShell, set `$env:DODD_CORE_ROOT = "<core>"` first. `<core>` is the core folder that
 `start.bat` names (`DODD_CORE`).
 
-**Where they go** (owner decision 23A):
+**Where they go:**
 
 - **The workspace repository: by default.** A full sync (`dodd sync <host>` with no `--only`)
   sets them up and prints one line on stderr. `agent-sync git-checks --uninstall` turns them

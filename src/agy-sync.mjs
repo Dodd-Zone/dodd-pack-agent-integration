@@ -96,7 +96,7 @@ for (const p of want) {
 }
 
 function findWorkspace() {
-  const explicit = arg("--ws", process.env.DODD_HOME || process.env.JARVIS_HOME);
+  const explicit = arg("--ws", process.env.DODD_HOME);
   if (explicit) return path.resolve(explicit);
   const sib = path.resolve(DEFAULT_CORE, "..", "dodd");
   if (fs.existsSync(path.join(sib, "dodd.config.yaml"))) return sib;

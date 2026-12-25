@@ -389,7 +389,7 @@ async function main() {
   const claudeDir = path.resolve(argVal(argv, "--claude-config-dir") || argVal(argv, "--claude-dir") || process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"));
   const claudeJson = argVal(argv, "--claude-json");
   const coreDir = argVal(argv, "--core") || DEFAULT_CORE;
-  const ws = argVal(argv, "--ws") || process.env.DODD_HOME || process.env.JARVIS_HOME || null;
+  const ws = argVal(argv, "--ws") || process.env.DODD_HOME || null;
   const only = argVal(argv, "--only");
   if (only && !["statusline", "mcp", "attach"].includes(only)) {
     throw new Error("--only takes statusline, mcp or attach");
