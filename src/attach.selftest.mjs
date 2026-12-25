@@ -518,6 +518,34 @@ const xh = path.join(tmp, 'profiles', 'codex');
   busy.back();
   check('settings.json written by its program between read and write: refused, and nothing is lost', refused && JSON.parse(read(busy.file)).env.TEAMS === 'mine' && JSON.parse(read(busy.file)).model === 'm', read(busy.file));
 
+  // Two runs at once: the second starts after any write of the first, and ends before the first goes on.
+  const mixed = [];
+  for (const harness of Object.keys(files)) for (const [first, second] of [[false, false], [false, true], [true, false]]) for (let n = 0; n <= 5; n++) {
+    const h = attached(harness);
+    setWs('2');
+    const one = changes(h.p({ detach: first }));
+    for (const s of one.splice(0, n)) s.apply();
+    setWs('3');
+    applyAttach(h.p({ detach: second }));
+    try {
+      for (const s of one) s.apply();
+    } catch {
+      // It stops: the other run wrote.
+    }
+    applyAttach(h.p());
+    h.back();
+    if (!read(h.file).includes('"mine"') || fs.readdirSync(h.home).some((f) => f.startsWith('dodd-attach'))) mixed.push([harness, first, second, n]);
+  }
+  check('attach and detach at once, the second between any two writes of the first: nothing is lost', !mixed.length, mixed);
+
+  for (const harness of Object.keys(files)) for (const again of [true, false]) {
+    const h = attached(harness);
+    fs.rmSync(path.join(h.home, 'dodd-attach.json'));
+    if (again) applyAttach(h.p());
+    h.back();
+    check(`${harness}: a damaged record moved aside, as the message says${again ? ', then attach' : ''}: detach still puts the user's value back`, read(h.file).includes('"mine"') && !/K = |"K"/.test(read(h.file)), read(h.file));
+  }
+
   const dotted = attached('codex');
   put(dotted.file, '[shell_environment_policy]\nset.TEAMS = "1"\n');
   check('detach that cannot find its keys (dotted now) is refused: the note is the only copy of the earlier value', /inline or with dotted/.test(dotted.p({ detach: true }).fail ?? ''));

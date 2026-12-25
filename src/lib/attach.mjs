@@ -508,8 +508,9 @@ export function planAttach(opts) {
   let before = {};
   try {
     readUserJson(path.join(home, STATE_FILE));
-    // Without a record it is left from an earlier attach and says nothing.
-    if (recorded) before = readUserJson(beforeFile).value ?? {};
+    // Without a record it is left from an earlier attach and says nothing. But with the block still there
+    // only the record is gone (a damaged one is moved aside): the note stays the only copy of the earlier values.
+    if (recorded || attached) before = readUserJson(beforeFile).value ?? {};
   } catch (e) {
     return { ...base, fail: e.message };
   }
@@ -547,9 +548,12 @@ export function planAttach(opts) {
   // 2. Settings: the Claude settings.json keys, or Codex's shell environment.
   let settings;
   try {
+    // The record is gone: a value the workspace asks for is Dodd's when it stands in the home.
+    const asked = !recorded && attached && found[1][1] !== null;
+    const mine = !asked ? recorded?.settings : harness === 'claude-code' ? desiredClaudeSettings(ws) : { env: desiredCodexEnv(ws) };
     settings = harness === 'claude-code'
-      ? planClaudeSettings(home, detach ? {} : desiredClaudeSettings(ws), recorded?.settings, detach, before)
-      : planCodexEnv(home, detach ? {} : desiredCodexEnv(ws), recorded?.settings, detach, before);
+      ? planClaudeSettings(home, detach ? {} : desiredClaudeSettings(ws), mine, detach, before)
+      : planCodexEnv(home, detach ? {} : desiredCodexEnv(ws), mine, detach, before);
   } catch (e) {
     return { ...base, fail: e.message, kind: e.name === 'UserFileError' ? 'file' : undefined };
   }
@@ -593,6 +597,7 @@ export function planAttach(opts) {
     what: BEFORE_FILE,
     state: 'change',
     detail: beforeText ? `note in ${beforeFile} what the managed keys were before` : `remove ${beforeFile}`,
+    leaves: [beforeFile, beforeText],
     apply: () => (beforeText ? writeFileAtomic(beforeFile, beforeText, { own: true }) : fs.rmSync(beforeFile, { force: true })),
   });
   const firstText = redo ? noteText({ ...settings.during, run: { settings: settings.wrote, skills: skills.wrote } }) : lastText;
@@ -604,19 +609,27 @@ export function planAttach(opts) {
       what: STATE_FILE,
       state: 'change',
       detail: detach ? `remove ${stateFile}` : `record what attach manages in ${stateFile}`,
+      leaves: [stateFile, nextState],
       apply: () => (detach ? fs.rmSync(stateFile, { force: true }) : writeFileAtomic(stateFile, nextState, { own: true })),
     });
   }
   if (detach && read(beforeFile) !== null) records.push(beforeStep(null));
   if (detach) base.steps.push(...records);
   else {
-    // Another run, or the program itself, wrote since the plan was made: its records would name the wrong values.
-    if (records.length) {
-      const { apply } = records[0];
-      records[0].apply = () => { for (const [f, raw] of [...found, [settings.file, settings.raw]]) assertUnchanged(f, raw); apply(); };
-    }
     base.steps.unshift(...records);
     if (firstText !== lastText) base.steps.push(beforeStep(lastText));
+  }
+  // Another run, or the program itself, wrote since the plan was made: the records would name the wrong values.
+  // Asked before every write, not only the first: another attach or detach may start between two of them.
+  const now = new Map([...found, [settings.file, settings.raw]]);
+  for (const s of base.steps.filter((x) => x.apply)) {
+    const { apply } = s;
+    s.apply = () => {
+      for (const [f, raw] of now) assertUnchanged(f, raw);
+      apply();
+      if (s.leaves) now.set(...s.leaves);
+      if (s.what === sname) now.delete(settings.file);
+    };
   }
   return base;
 }
