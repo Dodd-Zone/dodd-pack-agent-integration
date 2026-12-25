@@ -11,6 +11,6 @@ permissions:
 
 jobs:
   leak-scan:
-    uses: Dodd-Zone/.github/.github/workflows/leak-scan.yml@c8333b5ecf1060ba2fa556ae48ca05029355b2c2
+    uses: Dodd-Zone/.github/.github/workflows/leak-scan.yml@f31ddd4443be63000c463527f50c58fd1010bb1a
     secrets:
       LEAK_SCAN_DENYLIST: ${{ secrets.LEAK_SCAN_DENYLIST }}
