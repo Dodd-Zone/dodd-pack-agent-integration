@@ -6,7 +6,9 @@ summary: "Your own settings under Dodd's keys survive: Codex's config.toml stays
 ## What changed
 
 - **Codex, `config.toml`:** when `mcp_servers` or `shell_environment_policy` is written on one line (`mcp_servers = { ... }`), sync added a second table and Codex could no longer read the file. Sync now stops and says how to write it.
+- **Codex, `config.toml` with Windows line endings and no line break at the end:** after a change at the end of the file, Codex could no longer read it. It can now.
 - **Codex, your own keys under `[mcp_servers.dodd]`:** a list over several lines, for example `enabled_tools`, is kept whole, and so is the approval of each tool (`[mcp_servers.dodd.tools.<name>]`).
 - **Detach and uninstall:** a variable, plugin or marketplace of your own that attach had replaced comes back. Attach keeps the earlier values in `dodd-attach-before.json` in the same home, readable for you alone. Homes that were attached with an earlier version have no such note: there the key is removed, as before.
-- An attach that was cut off halfway can be taken back: the record is written first, and removed last on detach.
+- An attach that was cut off halfway can be taken back, the first one and every later one. When another program writes your settings at the same moment, attach stops before it changes anything.
+- Detach stops when it can't find its keys because the table was written another way since. It says how to write it, and your earlier values stay noted.
 - The check before a commit reads renamed files, too.

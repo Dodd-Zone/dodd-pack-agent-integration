@@ -21,6 +21,12 @@ export function eolOf(text) {
   return /\r\n/.test(text) ? '\r\n' : '\n';
 }
 
+// In a file with Windows line endings and no final newline, a line added at the end would leave a
+// '\r' without its '\n', which is no valid TOML. So every line gets its '\r' for the edit, and the
+// last one gives it back.
+const linesToEdit = (text) => (text === '' ? [] : splitLines(eolOf(text) === '\r\n' && !/[\r\n]$/.test(text) ? `${text}\r` : text));
+const joinEdited = (lines) => lines.join('\n').replace(/\r$/, '');
+
 /**
  * Advance the multi-line string state across one line. Returns the state at the
  * end of the line: null (outside strings), '"""' or "'''". Single-line strings
@@ -327,14 +333,14 @@ export const tomlKey = (k) => (BARE_KEY.test(k) ? k : tomlString(k));
  */
 export function replaceTable(text, tablePath, block) {
   const eol = eolOf(text);
-  const lines = text === '' ? [] : splitLines(text);
+  const lines = linesToEdit(text);
   const rendered = block.map((l) => l + (eol === '\r\n' ? '\r' : ''));
   const range = lines.length ? tableRange(lines, tablePath) : null;
   if (range) {
     const after = lines.slice(range.end);
     // Keep one blank line between the block and a following header.
     const sep = after.length && after.some((l) => l.trim() !== '') && !/^\s*\r?$/.test(after[0]) ? [eol === '\r\n' ? '\r' : ''] : [];
-    return [...lines.slice(0, range.start), ...rendered, ...sep, ...after].join('\n');
+    return joinEdited([...lines.slice(0, range.start), ...rendered, ...sep, ...after]);
   }
   // Append at the end, after one blank line.
   const body = [...lines];
@@ -362,13 +368,13 @@ export function readTopLevel(text, key) {
 export function setTopLevel(text, key, valueToml) {
   const eol = eolOf(text);
   const cr = eol === '\r\n' ? '\r' : '';
-  const lines = text === '' ? [] : splitLines(text);
+  const lines = linesToEdit(text);
   const h = firstHeader(lines);
   const line = `${tomlKey(key)} = ${valueToml}${cr}`;
   for (let i = 0; i < h; i++) {
     const k = parseKey(lines[i].replace(/\r$/, ''), 0);
     if (k && k.path.length === 1 && k.path[0] === key && lines[i].replace(/\r$/, '')[k.end] === '=') {
-      return [...lines.slice(0, i), line, ...lines.slice(i + 1)].join('\n');
+      return joinEdited([...lines.slice(0, i), line, ...lines.slice(i + 1)]);
     }
   }
   if (!lines.length) return `${line}\n`;
@@ -377,7 +383,7 @@ export function setTopLevel(text, key, valueToml) {
   while (at > 0 && /^\s*\r?$/.test(lines[at - 1])) at--;
   const insert = at === 0 && h < lines.length ? [line, cr] : [line];
   if (at > 0 && at === h) insert.push(cr); // directly above a header: keep a blank line
-  return [...lines.slice(0, at), ...insert, ...lines.slice(at)].join('\n');
+  return joinEdited([...lines.slice(0, at), ...insert, ...lines.slice(at)]);
 }
 
 /**
@@ -429,24 +435,24 @@ const keyLineIndex = (lines, from, to, key) => {
  */
 export function setTableKey(text, tablePath, key, valueToml) {
   const cr = eolOf(text) === '\r\n' ? '\r' : '';
-  const lines = text === '' ? [] : splitLines(text);
+  const lines = linesToEdit(text);
   const own = lines.length ? ownKeysRange(lines, tablePath) : null;
   if (!own) return replaceTable(text, tablePath, [`[${tablePath.map(tomlKey).join('.')}]`, `${tomlKey(key)} = ${valueToml}`]);
   const line = `${tomlKey(key)} = ${valueToml}${cr}`;
   const at = keyLineIndex(lines, own.start, own.end, key);
-  if (at >= 0) return [...lines.slice(0, at), line, ...lines.slice(lastLineOf(lines, at, own.end) + 1)].join('\n');
+  if (at >= 0) return joinEdited([...lines.slice(0, at), line, ...lines.slice(lastLineOf(lines, at, own.end) + 1)]);
   let end = own.end;
   while (end > own.start && /^\s*(#.*)?\r?$/.test(lines[end - 1])) end--;
-  return [...lines.slice(0, end), line, ...lines.slice(end)].join('\n');
+  return joinEdited([...lines.slice(0, end), line, ...lines.slice(end)]);
 }
 
 /** Remove `key` from table `tablePath` (the header stays), or put `instead` (its earlier lines) there. Unchanged text when it is not there. */
 export function deleteTableKey(text, tablePath, key, instead = []) {
-  const lines = text === '' ? [] : splitLines(text);
+  const lines = linesToEdit(text);
   const own = lines.length ? ownKeysRange(lines, tablePath) : null;
   if (!own) return text;
   const at = keyLineIndex(lines, own.start, own.end, key);
-  return at < 0 ? text : [...lines.slice(0, at), ...instead, ...lines.slice(lastLineOf(lines, at, own.end) + 1)].join('\n');
+  return at < 0 ? text : joinEdited([...lines.slice(0, at), ...instead, ...lines.slice(lastLineOf(lines, at, own.end) + 1)]);
 }
 
 /**
