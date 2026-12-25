@@ -9,9 +9,11 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { applyClaudeMcpPlan, applyStatuslinePlan, planClaudeMcpChange, planStatuslineChange } from "./claude-sync.mjs";
+import { applyClaudeMcpPlan, applyStatuslinePlan, checkStatusline, planClaudeMcpChange, planStatuslineChange } from "./claude-sync.mjs";
 import { runCodexSync } from "./codex-sync.mjs";
 import { applyAttach, planAttach } from "./lib/attach.mjs";
+import { writeFileAtomic } from "./lib/codex-toml.mjs";
+import { readUserText } from "./lib/user-file.mjs";
 import { compareAgentsMd } from "./lib/codex-agents-md.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -174,10 +176,144 @@ try {
     const text = get(file);
     return text.startsWith("﻿[mcp_servers.dodd]") && text.match(/\[mcp_servers\.dodd\]/g).length === 1 ? "" : "the mark is gone or there are two tables";
   });
-  check("AGENTS.md without read rights counts as one that sync did not write", () => {
+  check("AGENTS.md without read rights has a reason of its own", () => {
     const file = put(path.join(dir(), "AGENTS.md"), "# mine\n");
     const state = unreadable(file, () => compareAgentsMd(file, { text: "x" }));
-    return state.reason === "not-generated" ? "" : state.reason;
+    return state.reason === "unreadable" ? "" : state.reason;
+  });
+  // The pack's own record and uninstall (bin/agent-sync.mjs), on made-up homes.
+  {
+    const bin = path.join(HERE, "..", "bin", "agent-sync.mjs");
+    const env = { ...process.env, DODD_HOME: ws, DODD_CORE_ROOT: process.env.DODD_CORE_ROOT };
+    const agent = (home, ...args) => spawnSync(process.execPath, [bin, "claude-code", "--ws", ws, "--claude-dir", home, "--claude-json", path.join(home, ".claude.json"), "--stdio", "--yes", ...args], { env: { ...env, HOME: home, USERPROFILE: home }, encoding: "utf8", timeout: 90000, windowsHide: true });
+    check("first sync: a damaged settings.json does not stop the readable files, and is not quoted", () => {
+      const home = dir(), file = put(path.join(home, "settings.json"), '{"env":{"KEY":made-up-value}}');
+      put(path.join(home, ".claude.json"), "{}");
+      const r = agent(home);
+      const said = `${r.stdout}${r.stderr}`;
+      if (said.includes("made-up")) return "the message shows the file";
+      if (!said.includes("settings.json")) return `nothing names it: ${said.slice(0, 160)}`;
+      return JSON.parse(get(path.join(home, ".claude.json"))).mcpServers?.dodd && get(file).includes("made-up") ? "" : "the MCP entry is missing";
+    });
+    check("first sync: a settings.json with a byte order mark is synced", () => {
+      const home = dir(), file = put(path.join(home, "settings.json"), `\uFEFF${MINE}`);
+      const r = agent(home);
+      return r.status === 0 && JSON.parse(get(file)).model === "opus" ? "" : `exit ${r.status} ${r.stderr.slice(0, 160)}`;
+    });
+    for (const [kind, damage] of [["a damaged file", (file) => fs.writeFileSync(file, "{")], ["a file that can't be read", (file) => (fs.rmSync(file), fs.mkdirSync(file))]]) {
+      check(`uninstall: ${kind} is a failure, and the record stays`, () => {
+        const home = dir(), file = put(path.join(home, "settings.json"), '{"statusLine":{"type":"command","command":"my-line"},"model":"opus"}');
+        put(path.join(home, ".claude.json"), "{}");
+        if (agent(home).status !== 0) return "the sync failed";
+        damage(file);
+        const first = agent(home, "--uninstall");
+        const again = agent(home, "--uninstall", "--json");
+        if (first.status === 0) return "exit 0";
+        return JSON.parse(again.stdout).recorded ? "" : "the record is gone";
+      });
+    }
+  }
+
+  for (const [kind, bytes] of [["Latin-1", Buffer.from('{"model":"\xe9"}', "latin1")], ["UTF-16", Buffer.from('\uFEFF{"model":"a"}', "utf16le")]]) {
+    for (const name of ["settings.json", "config.toml", "AGENTS.md"]) {
+      check(`a ${kind} ${name} is refused, not decoded with replacement characters`, () => {
+        const file = put(path.join(dir(), name), bytes);
+        try {
+          readUserText(file);
+          return "it was read";
+        } catch (e) {
+          return e.message.includes("not UTF-8") ? "" : e.message.slice(0, 100);
+        }
+      });
+    }
+  }
+  for (const [what, text] of [["an unclosed string", 'model = "m\n'], ["an open multi-line string", 'notes = """\ntext\n'], ["an open table header", '[mcp_servers.dodd\nurl = "x"\n'], ["an open array", 'a = [1,\n']]) {
+    check(`codex mcp: ${what} in config.toml stops the write, without an excerpt`, () => {
+      const d = dir(), file = put(path.join(d, "config.toml"), `token = "made-up"\n${text}`);
+      let said = "";
+      const why = keeps(file, () => (said = JSON.stringify(codex(d, "mcp"))));
+      return why || (said.includes("made-up") ? "the message shows the file" : "");
+    });
+  }
+  check("a config.toml that is fine is still read", () => {
+    const text = '[t]\na = [\n  [1, 2], # ] "\n  "[",\n]\nb = """\n[x\n""""\nc = \'\\\'\nd = { e = "\\"" }\n';
+    readUserText(put(path.join(dir(), "config.toml"), text));
+    return "";
+  });
+  for (const [group, value] of [["env", ["MINE=1"]], ["enabledPlugins", ["mine@m"]]]) {
+    check(`attach: a "${group}" that is no object is not replaced`, () => {
+      const home = dir(), file = put(path.join(home, "settings.json"), JSON.stringify({ [group]: value }));
+      return keeps(file, () => planAttach({ harness: "claude-code", ws, home, userHome: dir() }).fail);
+    });
+  }
+  check("codex hooks: an event that is no list is not replaced", () => {
+    const d = dir(), file = put(path.join(d, "hooks.json"), '{"hooks":{"Stop":{"hooks":[]}}}');
+    return keeps(file, () => JSON.stringify(codex(d, "hooks")));
+  });
+  check("a rewritten file keeps its rights, and a new one is the user's alone", () => {
+    const file = put(path.join(dir(), "a.json"), "{}");
+    const seen = [];
+    const { writeFileSync, chmodSync } = fs;
+    fs.writeFileSync = (f, data, o) => (seen.push(["write", o?.mode]), writeFileSync(f, data, o));
+    fs.chmodSync = (f, mode) => (seen.push(["chmod", mode]), chmodSync(f, mode));
+    const old = fs.statSync(file).mode & 0o777;
+    try {
+      writeFileAtomic(file, "{}\n");
+      writeFileAtomic(path.join(dir(), "new.json"), "{}\n");
+    } finally {
+      Object.assign(fs, { writeFileSync, chmodSync });
+    }
+    const want = JSON.stringify([["write", 0o600], ["chmod", old], ["write", 0o600]]);
+    return JSON.stringify(seen) === want ? "" : JSON.stringify(seen);
+  });
+  check("--check says why a damaged file can't be read, and offers nothing", () => {
+    const d = dir();
+    put(path.join(d, "settings.json"), "{");
+    const sl = checkStatusline({ claudeDir: d });
+    return sl.problem?.startsWith("can't be read") && !sl.configured ? "" : JSON.stringify(sl.problem);
+  });
+  check("a home of another workspace stops the whole run before any write", () => {
+    const home = dir(), file = put(path.join(home, ".claude.json"), '{"mcpServers":{}}');
+    put(path.join(home, "dodd-attach.json"), JSON.stringify({ workspace: dir(), settings: {}, skills: {} }));
+    const run = spawnSync(process.execPath, [path.join(HERE, "claude-sync.mjs"), "--ws", ws, "--claude-dir", home, "--claude-json", file, "--stdio", "--yes"], { env: { ...process.env, HOME: home, USERPROFILE: home, DODD_HOME: ws }, encoding: "utf8", timeout: 60000, windowsHide: true });
+    if (run.status === 0) return "exit 0";
+    return get(file) === '{"mcpServers":{}}' ? "" : "the MCP entry was changed";
+  });
+  check("--raise-cap sees a cap behind a byte order mark", () => {
+    const w = dir(), home = dir();
+    put(path.join(w, "content", "README.md"), "# Content\n");
+    put(path.join(w, "CLAUDE.md"), `# W\n${"x".repeat(40000)}\n`);
+    const file = put(path.join(home, "config.toml"), "\uFEFFproject_doc_max_bytes = 200000\n");
+    runCodexSync({ ws: w, core: process.env.DODD_CORE_ROOT, codexHome: home, mode: "sync", only: "agents-md", raiseCap: true, env: {}, home: dir() });
+    return get(file).includes("200000") ? "" : "the cap was lowered";
+  });
+  check("attach: workspace settings that can't be read remove nothing, and no message shows them", () => {
+    const w = dir(), home = dir();
+    put(path.join(w, "content", "README.md"), "# Content\n");
+    put(path.join(w, ".claude", "settings.json"), '{"env":{"TOKEN_A":made-up-value}}');
+    const fail = planAttach({ harness: "claude-code", ws: w, home, userHome: dir() }).fail ?? "";
+    return fail.includes("settings.json") && !fail.includes("made-up") ? "" : fail.slice(0, 120) || "it was planned";
+  });
+  check("attach: a damaged dodd-attach.json stops a detach, and stays", () => {
+    const home = dir(), file = put(path.join(home, "dodd-attach.json"), "{");
+    return keeps(file, () => planAttach({ harness: "claude-code", ws, home, userHome: dir(), detach: true }).fail);
+  });
+  check("undo: a failed write keeps the backup", () => {
+    const d = dir(), settings = put(path.join(d, "settings.json"), '{"statusLine":{"type":"command","command":"my-line"}}');
+    statusline(d);
+    const plan = planStatuslineChange({ claudeDir: d, undo: true });
+    const { writeFileSync } = fs;
+    fs.writeFileSync = () => {
+      throw new Error("disk full");
+    };
+    try {
+      applyStatuslinePlan(plan);
+    } catch {
+      // the failed write
+    } finally {
+      fs.writeFileSync = writeFileSync;
+    }
+    return fs.existsSync(plan.backupPath) && get(settings) ? "" : "the backup is gone";
   });
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

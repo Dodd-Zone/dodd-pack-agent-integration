@@ -13,15 +13,67 @@ export class UserFileError extends Error {
  * there is no such file. Throws when the file is there and can't be read.
  */
 export function readUserText(file) {
-  let raw;
+  let bytes;
   try {
-    raw = fs.readFileSync(file, "utf8");
+    bytes = fs.readFileSync(file);
   } catch (e) {
     if (e.code === "ENOENT") return { raw: null, text: null, bom: "" };
     throw new UserFileError(`cannot read ${file} (${e.code}): nothing was changed in it. Make it readable, then run this again`);
   }
+  // Strictly: replacement characters written back would destroy what the user wrote.
+  let raw = null;
+  try {
+    raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    // named below
+  }
+  if (raw === null || raw.includes("\0")) throw new UserFileError(`${file} is not UTF-8 text, so nothing was changed in it. Save it as UTF-8, then run this again`);
   const bom = raw.charCodeAt(0) === 0xfeff ? "﻿" : "";
-  return { raw, text: raw.slice(bom.length), bom };
+  const text = raw.slice(bom.length);
+  if (file.endsWith(".toml")) {
+    const line = brokenTomlLine(text);
+    // The line number only: an excerpt could show access data.
+    if (line) throw new UserFileError(`${file} is not valid TOML (line ${line}), so nothing was changed in it. Repair it or move it aside, then run this again`);
+  }
+  return { raw, text, bom };
+}
+
+/**
+ * The line of an unclosed string, table header or bracket, or 0. Not a parser: it finds what would
+ * make a table added at the end land inside something of the user's.
+ */
+function brokenTomlLine(text) {
+  let quote = "";
+  let depth = 0;
+  let opened = 0;
+  const lines = text.split("\n");
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n];
+    const header = !quote && !depth && line.trimStart().startsWith("[");
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (quote) {
+        if (c === "\\" && quote[0] === '"') i++;
+        else if (line.startsWith(quote, i)) {
+          // Up to two more quotes may stand before the closing three.
+          if (quote.length === 3) while (line[i + 3] === quote[0]) i++;
+          i += quote.length - 1;
+          quote = "";
+        }
+      } else if (c === "#") break;
+      else if (c === '"' || c === "'") {
+        quote = line.startsWith(c.repeat(3), i) ? c.repeat(3) : c;
+        i += quote.length - 1;
+        opened = n + 1;
+      } else if (c === "[" || c === "{") {
+        if (!depth++) opened = n + 1;
+      } else if (c === "]" || c === "}") {
+        if (--depth < 0) return n + 1;
+      }
+    }
+    if (quote.length === 1 || (header && depth)) return n + 1;
+  }
+  return quote || depth ? opened : 0;
 }
 
 export const isObject = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
@@ -38,6 +90,16 @@ export function readUserJson(file) {
   }
   if (!isObject(value)) throw new UserFileError(`${file} holds no JSON object, so nothing was changed in it. Repair it or move it aside, then run this again`);
   return { ...read, value };
+}
+
+/** For a report: why a file that is there must not be written, or null (also for no file). */
+export function userFileTrouble(file, { json = true } = {}) {
+  try {
+    (json ? readUserJson : readUserText)(file);
+    return null;
+  } catch (e) {
+    return `can't be read: ${e.message}`;
+  }
 }
 
 /** Right before a write: the program that owns the file may have written it since it was read. */

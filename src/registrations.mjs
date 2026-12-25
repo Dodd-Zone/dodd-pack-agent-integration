@@ -29,6 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { isAttached } from './lib/attach.mjs';
 import { codexHomeOf } from './codex-sync.mjs';
 import { claudeJsonPathFor } from './claude-sync.mjs';
+import { assertUnchanged, readUserJson, readUserText } from './lib/user-file.mjs';
 import { eolOf, replaceTable, splitLines, tableRange, writeFileAtomic } from './lib/codex-toml.mjs';
 
 const SRC = path.dirname(fileURLToPath(import.meta.url));
@@ -44,17 +45,22 @@ const argVal = (argv, name) => {
   const i = argv.indexOf(name);
   return i >= 0 && i + 1 < argv.length && !String(argv[i + 1]).startsWith('--') ? argv[i + 1] : null;
 };
-const read = (file) => {
-  try {
-    return fs.readFileSync(file, 'utf8');
-  } catch {
-    return null;
-  }
-};
+// null only for a file that is not there; one that can't be read throws, naming it.
+const read = (file) => readUserText(file).text;
 const readJson = (file) => {
   const text = read(file);
   if (text === null || !text.trim()) return { exists: text !== null, value: null };
-  return { exists: true, value: JSON.parse(text) };
+  // Never the parser's words: they quote the file, which can hold tokens.
+  return { exists: true, value: readUserJson(file).value };
+};
+/** A unit of a file that can't be read is left out of the record: the sync leaves that file alone too. */
+const ifReadable = (unit) => {
+  try {
+    return unit();
+  } catch (e) {
+    if (e.name !== 'UserFileError') throw e;
+    return undefined;
+  }
 };
 const writeJson = (file, value, layout) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -175,23 +181,31 @@ function jsonKey(file, key) {
 function capture(ws, harness, where) {
   const { home } = where;
   if (harness === 'codex') {
-    const config = read(path.join(home, 'config.toml'));
-    const hooks = readJson(path.join(home, 'hooks.json'));
+    const configFile = path.join(home, 'config.toml');
+    const hooksFile = path.join(home, 'hooks.json');
     return {
-      layout: { config: layoutOf(config), hooks: layoutOf(read(path.join(home, 'hooks.json'))) },
-      mcp: { table: mcpTableText(config) },
-      hooks: { fileExisted: hooks.exists, groups: doddGroups(hooks.value) },
+      layout: { config: ifReadable(() => layoutOf(read(configFile))), hooks: ifReadable(() => layoutOf(read(hooksFile))) },
+      mcp: ifReadable(() => ({ table: mcpTableText(read(configFile)) })),
+      hooks: ifReadable(() => {
+        const hooks = readJson(hooksFile);
+        return { fileExisted: hooks.exists, groups: doddGroups(hooks.value) };
+      }),
       attached: isAttached('codex', home),
     };
   }
   if (harness === 'claude-code') {
-    const mcp = readJson(where.claudeJson).value;
-    const statusLine = jsonKey(path.join(home, 'settings.json'), 'statusLine');
-    const hasMcp = !!mcp?.mcpServers && Object.hasOwn(mcp.mcpServers, 'dodd');
+    const settingsFile = path.join(home, 'settings.json');
     return {
-      layout: { claudeJson: layoutOf(read(where.claudeJson)), settings: layoutOf(read(path.join(home, 'settings.json'))) },
-      mcp: { has: hasMcp, value: hasMcp ? mcp.mcpServers.dodd : null, serversKey: !!mcp && Object.hasOwn(mcp, 'mcpServers') },
-      statusLine: { has: statusLine.has, value: statusLine.value },
+      layout: { claudeJson: ifReadable(() => layoutOf(read(where.claudeJson))), settings: ifReadable(() => layoutOf(read(settingsFile))) },
+      mcp: ifReadable(() => {
+        const mcp = readJson(where.claudeJson).value;
+        const has = !!mcp?.mcpServers && Object.hasOwn(mcp.mcpServers, 'dodd');
+        return { has, value: has ? mcp.mcpServers.dodd : null, serversKey: !!mcp && Object.hasOwn(mcp, 'mcpServers') };
+      }),
+      statusLine: ifReadable(() => {
+        const { has, value } = jsonKey(settingsFile, 'statusLine');
+        return { has, value };
+      }),
       // claude-sync keeps its own undo copies here; files it made are removed again.
       backups: Object.fromEntries(CLAUDE_BACKUPS.map((f) => [f, fs.existsSync(path.join(home, 'state', f))])),
       stateDir: fs.existsSync(path.join(home, 'state')),
@@ -215,8 +229,15 @@ export function recordPrior({ ws, harness, argv, env = process.env }) {
   const where = homeOf(harness, argv, env);
   const key = keyOf(harness, where.home);
   const records = readRecords(ws);
-  if (records.homes[key]) return { key, recorded: false };
-  records.homes[key] = { harness, home: where.home, recordedAt: new Date().toISOString(), prior: capture(ws, harness, where) };
+  const rec = records.homes[key];
+  if (rec) {
+    // What could not be read at the first sync is recorded once it can be, before it is written.
+    const missing = ['mcp', 'hooks', 'statusLine'].filter((u) => harness !== 'antigravity' && u in rec.prior === false);
+    if (!missing.length) return { key, recorded: false };
+    const now = capture(ws, harness, where);
+    for (const u of missing) if (now[u] !== undefined) rec.prior[u] = now[u];
+    rec.prior.layout = { ...now.layout, ...rec.prior.layout };
+  } else records.homes[key] = { harness, home: where.home, recordedAt: new Date().toISOString(), prior: capture(ws, harness, where) };
   writeRecords(ws, records);
   return { key, recorded: true };
 }
@@ -242,7 +263,14 @@ export function uninstall({ ws, harness, argv, env = process.env, mode = 'apply'
   const prior = rec.prior;
   const units = [];
   // A home that was attached before stays attached; only an attach the pack made is undone.
-  const step = (unit, same, detail, apply) => {
+  const step = (unit, check, detail, apply) => {
+    let same;
+    try {
+      same = check();
+    } catch (e) {
+      // It stays a failure, so the record is kept for the next try.
+      return units.push({ unit, state: 'fail', detail: `${detail}: ${e.message}` });
+    }
     if (same) return units.push({ unit, state: 'ok', detail: `${detail}: already as before` });
     if (mode !== 'apply') return units.push({ unit, state: 'would restore', detail });
     try {
@@ -257,30 +285,39 @@ export function uninstall({ ws, harness, argv, env = process.env, mode = 'apply'
   const layout = prior.layout ?? {};
   if (harness === 'codex') {
     const attached = isAttached('codex', home);
-    step('attach', !(attached && !prior.attached), `attach of ${home}`, () => {
+    step('attach', () => !(attached && !prior.attached), `attach of ${home}`, () => {
       const r = runScript('codex-sync.mjs', [...scriptArgs, '--codex-home', home, '--only', 'attach', '--detach'], env);
       if (!r.ok) throw new Error(r.out.split('\n').pop());
     });
     const configFile = path.join(home, 'config.toml');
-    const config = read(configFile);
-    step('mcp', mcpTableText(config) === prior.mcp.table, `[mcp_servers.dodd] in ${configFile}`, () => {
+    let config;
+    let raw;
+    step('mcp', () => {
+      ({ text: config, raw } = readUserText(configFile));
+      return !prior.mcp || mcpTableText(config) === prior.mcp.table;
+    }, `[mcp_servers.dodd] in ${configFile}`, () => {
+      assertUnchanged(configFile, raw);
       const next = restoreMcpTable(config ?? '', prior.mcp.table, layout.config);
       if (layout.config && !layout.config.existed && !next.trim()) fs.rmSync(configFile, { force: true });
       else writeFileAtomic(configFile, next);
     });
     const hooksFile = path.join(home, 'hooks.json');
-    const hooks = readJson(hooksFile);
-    const next = restoreHooks(hooks.value, prior.hooks.groups);
-    const empty = !Object.keys(next.hooks).length && Object.keys(next).length === 1;
-    const same = JSON.stringify(doddGroups(hooks.value)) === JSON.stringify(prior.hooks.groups) && (prior.hooks.fileExisted || !hooks.exists);
-    step('hooks', same, `the Dodd handlers in ${hooksFile}`, () => {
+    let next;
+    let empty;
+    step('hooks', () => {
+      if (!prior.hooks) return true;
+      const hooks = readJson(hooksFile);
+      next = restoreHooks(hooks.value, prior.hooks.groups);
+      empty = !Object.keys(next.hooks).length && Object.keys(next).length === 1;
+      return JSON.stringify(doddGroups(hooks.value)) === JSON.stringify(prior.hooks.groups) && (prior.hooks.fileExisted || !hooks.exists);
+    }, `the Dodd handlers in ${hooksFile}`, () => {
       if (empty && !prior.hooks.fileExisted) fs.rmSync(hooksFile, { force: true });
       else writeJson(hooksFile, next, layout.hooks);
     });
   } else if (harness === 'claude-code') {
     // Attach first: its detach rewrites settings.json, which is then put back in its own layout.
     const attached = isAttached('claude-code', home);
-    step('attach', !(attached && !prior.attached), `attach of ${home}`, () => {
+    step('attach', () => !(attached && !prior.attached), `attach of ${home}`, () => {
       const r = runScript('claude-sync.mjs', [...scriptArgs, '--claude-config-dir', home, '--claude-json', where.claudeJson, '--detach', '--yes'], env);
       if (!r.ok) throw new Error(r.out.split('\n').pop());
     });
@@ -289,10 +326,13 @@ export function uninstall({ ws, harness, argv, env = process.env, mode = 'apply'
       if (l && !l.existed && !Object.keys(value).length) fs.rmSync(file, { force: true });
       else writeJson(file, value, l);
     };
-    const cfg = readJson(where.claudeJson).value;
-    const hasMcp = !!cfg?.mcpServers && Object.hasOwn(cfg.mcpServers, 'dodd');
-    const sameMcp = hasMcp === prior.mcp.has && (!hasMcp || JSON.stringify(cfg.mcpServers.dodd) === JSON.stringify(prior.mcp.value));
-    step('mcp', sameMcp, `mcpServers.dodd in ${where.claudeJson}`, () => {
+    let cfg;
+    step('mcp', () => {
+      if (!prior.mcp) return true;
+      cfg = readJson(where.claudeJson).value;
+      const has = !!cfg?.mcpServers && Object.hasOwn(cfg.mcpServers, 'dodd');
+      return has === prior.mcp.has && (!has || JSON.stringify(cfg.mcpServers.dodd) === JSON.stringify(prior.mcp.value));
+    }, `mcpServers.dodd in ${where.claudeJson}`, () => {
       const next = { ...(cfg ?? {}) };
       const servers = { ...(next.mcpServers ?? {}) };
       if (prior.mcp.has) servers.dodd = prior.mcp.value;
@@ -302,15 +342,18 @@ export function uninstall({ ws, harness, argv, env = process.env, mode = 'apply'
       putBack(where.claudeJson, next, layout.claudeJson);
     });
     const settingsFile = path.join(home, 'settings.json');
-    const sl = jsonKey(settingsFile, 'statusLine');
-    step('statusline', sl.has === prior.statusLine.has && JSON.stringify(sl.value) === JSON.stringify(prior.statusLine.value), `statusLine in ${settingsFile}`, () => {
+    step('statusline', () => {
+      if (!prior.statusLine) return true;
+      const sl = jsonKey(settingsFile, 'statusLine');
+      return sl.has === prior.statusLine.has && JSON.stringify(sl.value) === JSON.stringify(prior.statusLine.value);
+    }, `statusLine in ${settingsFile}`, () => {
       const next = { ...(readJson(settingsFile).value ?? {}) };
       if (prior.statusLine.has) next.statusLine = prior.statusLine.value;
       else delete next.statusLine;
       putBack(settingsFile, next, layout.settings);
     });
     const made = CLAUDE_BACKUPS.filter((f) => !prior.backups?.[f] && fs.existsSync(path.join(home, 'state', f)));
-    step('backups', !made.length, `claude-sync's undo copies in ${path.join(home, 'state')}`, () => {
+    step('backups', () => !made.length, `claude-sync's undo copies in ${path.join(home, 'state')}`, () => {
       for (const f of made) fs.rmSync(path.join(home, 'state', f), { force: true });
       const dir = path.join(home, 'state');
       if (prior.stateDir === false && fs.existsSync(dir) && !fs.readdirSync(dir).length) fs.rmdirSync(dir);
@@ -319,7 +362,7 @@ export function uninstall({ ws, harness, argv, env = process.env, mode = 'apply'
     const plugin = path.join(home, 'config', 'plugins', 'dodd');
     const copy = prior.plugin.existed ? path.join(ws, ...prior.plugin.copy.split('/')) : null;
     const same = prior.plugin.existed ? folderDigest(plugin) === folderDigest(copy) : !fs.existsSync(plugin);
-    step('plugin', same, `the Dodd plugin folder ${plugin}`, () => {
+    step('plugin', () => same, `the Dodd plugin folder ${plugin}`, () => {
       if (copy && !fs.existsSync(copy)) throw new Error(`the saved copy ${copy} is missing`);
       if (fs.existsSync(plugin)) {
         // Rename aside first, so a half-removed folder is never left where Antigravity reads it.

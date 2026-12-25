@@ -229,11 +229,12 @@ function pieceAgentsMd(ctx) {
     const where = i.from ? `${path.relative(ws, i.from)}:${i.line} -> ` : '';
     return { piece: 'agents-md', state: 'fail', reason: 'imports', detail: `${where}${i.file}: ${i.message}${built.issues.length > 1 ? ` (and ${built.issues.length - 1} more)` : ''}` };
   }
-  let configText = read(configFile) ?? '';
+  let configText = (read(configFile) ?? '').replace(/^\uFEFF/, '');
   const capSet = readTopLevel(configText, 'project_doc_max_bytes');
   let cap = Number.isInteger(capSet) && capSet > 0 ? capSet : DEFAULT_CAP;
   const sizes = { bytes: built.bytes, cap, capFrom: Number.isInteger(capSet) ? 'config.toml' : 'Codex default', sources: built.sources };
   const cmp = compareAgentsMd(file, built);
+  if (cmp.reason === 'unreadable') return { piece: 'agents-md', state: mode === 'check' ? 'drift' : 'fail', reason: 'unreadable', detail: cmp.detail, ...sizes };
   const notes = [];
   // Raise the cap only when asked, and never lower one that is already higher.
   let capChange = null;
@@ -266,7 +267,7 @@ function pieceAgentsMd(ctx) {
     writeFileAtomic(configFile, was.bom + configText);
     cap = capChange.to;
   }
-  if (cmp.state !== 'ok') writeFileAtomic(file, built.text);
+  if (cmp.state !== 'ok') writeFileAtomic(file, built.text, { shared: true });
   return {
     piece: 'agents-md',
     state: 'changed',
@@ -346,6 +347,8 @@ function pieceHooks(ctx) {
   }
   const { text, raw } = was;
   const current = was.value ?? {};
+  const event = Object.entries(current.hooks ?? {}).find(([, v]) => !Array.isArray(v));
+  if (event) return { piece: 'hooks', state: 'fail', reason: 'unreadable', detail: `"hooks.${event[0]}" in ${file} is no list, so nothing was changed in it. Repair it, then run this again` };
   const next = withDoddHooks(current, ctx);
   const before = `${JSON.stringify(current, null, 2)}\n`;
   const after = `${JSON.stringify(next, null, 2)}\n`;

@@ -449,11 +449,19 @@ export function resolveWriteTarget(file) {
  * Write a file atomically (temp file, then rename), retrying a busy rename on Windows.
  * A symbolic link is followed and its target written, so the link stays a link.
  */
-export function writeFileAtomic(linkOrFile, data) {
+export function writeFileAtomic(linkOrFile, data, { shared = false } = {}) {
   const file = resolveWriteTarget(linkOrFile);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, data);
+  // A rewritten file keeps its rights. A new one is the user's alone, unless it is `shared`.
+  let mode = null;
+  try {
+    mode = fs.statSync(file).mode & 0o777;
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+  }
+  fs.writeFileSync(tmp, data, { flag: 'wx', flush: true, ...(mode !== null || !shared ? { mode: 0o600 } : {}) });
+  if (mode !== null) fs.chmodSync(tmp, mode);
   for (let attempt = 0; ; attempt++) {
     try {
       fs.renameSync(tmp, file);
