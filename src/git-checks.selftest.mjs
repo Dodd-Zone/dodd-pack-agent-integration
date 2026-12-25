@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CORE_ROOT, importCore, protectedBranches, pushRepos } from './core.mjs';
 import { protectedUpdates, secretFindings } from '../bin/git-check.mjs';
-import { MARK, applyGitChecks, planGitChecks } from './git-checks.mjs';
+import { MARK, applyGitChecks, planGitChecks, runGitChecks } from './git-checks.mjs';
 import { EXTRA_SECRETS } from './secret-rules.mjs';
 import crypto from 'node:crypto';
 
@@ -191,6 +191,22 @@ try {
   check('plain repo: uninstall puts the earlier hooks back byte for byte', off.status === 0 && digest(hooksDir(repo)) === hooksBefore, off.stdout + off.stderr);
   const rec = JSON.parse(fs.readFileSync(path.join(fx.ws, '.dodd', 'packs', 'agent-integration', 'registrations.json'), 'utf8'));
   check('plain repo: its opt-in is dropped from the record', !(rec.git.repos ?? []).length, JSON.stringify(rec.git));
+
+  // Two repositories opted in at once: the second run starts and ends while the first writes its hooks.
+  const pair = ['first', 'second'].map((n) => path.join(tmp, `${n}-at-once`));
+  for (const r of pair) git(tmp, 'init', '-q', '-b', 'main', r);
+  const opt = (r, uninstall = false) => runGitChecks({ ws: fx.ws, core: CORE_ROOT, repo: r, uninstall });
+  const rename = fs.renameSync;
+  fs.renameSync = (...a) => {
+    fs.renameSync = rename;
+    opt(pair[1]);
+    return rename(...a);
+  };
+  opt(pair[0]);
+  fs.renameSync = rename;
+  const both = JSON.parse(fs.readFileSync(path.join(fx.ws, '.dodd', 'packs', 'agent-integration', 'registrations.json'), 'utf8')).git.repos ?? [];
+  check('two repositories opted in at once: the record keeps both', both.length === 2, JSON.stringify(both));
+  for (const r of pair) opt(r, true);
 
   // ---------------------------------------------------------------- the workspace: on by default, off stays off, projects only by opt-in
   git(fx.ws, 'init', '-q', '-b', 'main');

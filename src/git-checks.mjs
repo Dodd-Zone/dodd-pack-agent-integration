@@ -163,8 +163,8 @@ const same = (a, b) => norm(a) === norm(b);
  * turned off with --uninstall. Returns { exit, repos: [plan + { state after }] }.
  */
 export function runGitChecks({ ws, core, repo = null, mode = 'apply', uninstall = false, auto = false }) {
-  const records = readRecords(ws);
-  const git = { workspace: records.git.workspace ?? 'on', repos: Array.isArray(records.git.repos) ? records.git.repos : [] };
+  const chosen = ({ git }) => ({ workspace: git.workspace ?? 'on', repos: Array.isArray(git.repos) ? git.repos : [] });
+  const git = chosen(readRecords(ws));
   if (auto && git.workspace === 'off') return { exit: 0, repos: [] };
   const targets = repo ? [path.resolve(repo)] : auto ? [ws] : [ws, ...git.repos];
   const out = [];
@@ -182,13 +182,18 @@ export function runGitChecks({ ws, core, repo = null, mode = 'apply', uninstall 
     out.push(plan);
   }
   if (mode === 'apply' && !auto) {
-    for (const target of targets) {
-      const isWs = same(target, ws);
-      if (isWs) git.workspace = uninstall ? 'off' : 'on';
-      else if (uninstall) git.repos = git.repos.filter((r) => !same(r, target));
-      else if (!git.repos.some((r) => same(r, target))) git.repos.push(path.resolve(target));
-    }
-    withRecordsLock(ws, () => writeRecords(ws, { ...readRecords(ws), git }));
+    withRecordsLock(ws, () => {
+      // Read again: another run may have added a repository or a home meanwhile.
+      const records = readRecords(ws);
+      const now = chosen(records);
+      for (const target of targets) {
+        const isWs = same(target, ws);
+        if (isWs) now.workspace = uninstall ? 'off' : 'on';
+        else if (uninstall) now.repos = now.repos.filter((r) => !same(r, target));
+        else if (!now.repos.some((r) => same(r, target))) now.repos.push(path.resolve(target));
+      }
+      writeRecords(ws, { ...records, git: now });
+    });
   }
   const bad = out.some((p) => p.state === 'fail') || (mode === 'check' && out.some((p) => p.state === 'drift'));
   return { exit: bad ? 1 : 0, repos: out };
