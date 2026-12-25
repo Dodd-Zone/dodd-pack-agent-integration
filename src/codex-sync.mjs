@@ -536,7 +536,7 @@ function main() {
     console.error('codex-sync: --raise-cap changes config.toml; use it with sync or --dry-run, not --check');
     process.exit(2);
   }
-  opts.ws = opts.ws || process.env.DODD_HOME || process.env.JARVIS_HOME;
+  opts.ws = opts.ws || process.env.DODD_HOME;
   if (!opts.ws) {
     console.error('codex-sync: pass --ws <workspace> (or set DODD_HOME)');
     process.exit(2);

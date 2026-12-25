@@ -24,7 +24,6 @@ const BIN = path.join(PACK, 'bin', 'agent-sync.mjs');
 const { buildAgentIntegrationFixture, digest, CUSTOM_CONFIG, CUSTOM_HOOKS } = await importCore('ops/scripts/fixtures/agent-integration.mjs');
 // The owner's approval, done here by the test itself straight from the core (the pack exposes none).
 const { approveCurrentGroups, approveGroup, currentSetPreview, outDir, pendingGroups } = await importCore('packages/activation/src/index.mjs');
-const SHIM = fs.existsSync(path.join(CORE_ROOT, 'ops', 'scripts', 'lib', 'agent-integration-shim.mjs'));
 
 let pass = 0;
 let fail = 0;
@@ -52,11 +51,8 @@ const homeKeys = () => Object.keys(records().homes);
 
 // Install this pack in the fixture workspace the way an owner does: its modules folder in moduleRoots.
 fs.writeFileSync(path.join(fx.ws, 'dodd.config.yaml'), `moduleRoots:\n  - ${JSON.stringify(path.join(PACK, 'modules'))}\n`);
-/** `dodd sync codex <args>` through the core (and its shim), else agent-sync directly. */
-const syncCodex = (args, extra) => (SHIM
-  ? run(path.join(CORE_ROOT, 'ops', 'scripts', 'dodd.mjs'), ['sync', 'codex', '--ws', fx.ws, ...args], extra)
-  : agent(['codex', '--ws', fx.ws, '--core', CORE_ROOT, ...args], extra));
-console.log(SHIM ? 'public path: dodd sync codex (core shim, this pack installed)' : 'public path: agent-sync codex (this core has no shim yet)');
+/** `dodd sync codex <args>` through the core and its shim, the way a user runs it. */
+const syncCodex = (args, extra) => run(path.join(CORE_ROOT, 'ops', 'scripts', 'dodd.mjs'), ['sync', 'codex', '--ws', fx.ws, ...args], extra);
 
 try {
   // ---------------------------------------------------------------- the runtime only reads approvals
@@ -255,7 +251,7 @@ try {
   }
 
   // ---------------------------------------------------------------- disable: the core's built-in sync finds the pack's registration current
-  if (SHIM) {
+  {
     const reg = syncCodex(['--codex-home', fx.homes.two, '--check', '--json']);
     fs.mkdirSync(path.join(fx.ws, '.dodd'), { recursive: true });
     fs.writeFileSync(path.join(fx.ws, '.dodd', 'machine.yaml'), 'packOverrides:\n  agent-integration:\n    enabled: false\n');
@@ -266,8 +262,6 @@ try {
     const off = syncCodex(['--codex-home', four, '--json']);
     check('disabled pack: an apply runs the built-in code (it syncs, and the pack records nothing)', off.status === 0 && fs.existsSync(path.join(four, 'config.toml')) && homeKeys().length === keys, off.stdout + off.stderr);
     fs.rmSync(path.join(fx.ws, '.dodd', 'machine.yaml'));
-  } else {
-    console.log('  skip  disable through the core shim (this core has no shim yet)');
   }
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
