@@ -19,7 +19,7 @@ import { splitFrontmatter } from '../core.mjs';
 import { PAUSED_LINE, approvedSkills, coreAtLeast } from '../core.mjs';
 import { ADDON_FILE, flattenImports } from './codex-agents-md.mjs';
 import { definedInline, deleteTableKey, eolOf, lineDiff, readTable, setTableKey, splitLines, tableRange, tomlString, writeFileAtomic } from './codex-toml.mjs';
-import { assertUnchanged, readUserJson, readUserText } from './user-file.mjs';
+import { assertUnchanged, readUserJson, readUserText, UserFileError, forReport } from './user-file.mjs';
 
 /** Bumped when the block's format changes. */
 export const ATTACH_VERSION = 1;
@@ -179,6 +179,9 @@ export function desiredClaudeSettings(ws) {
   const file = path.join(ws, '.claude', 'settings.json');
   // Only a missing file counts as empty, or a sync would take its entries out of the user's home.
   const src = readUserJson(file).value ?? {};
+  for (const key of ['env', 'enabledPlugins', 'extraKnownMarketplaces']) {
+    if (src[key] !== undefined && !isObj(src[key])) throw new UserFileError(`"${key}" in ${file} is no object, so nothing was changed. Repair it, then run this again`);
+  }
   const pick = (v, keep = () => true) => Object.fromEntries(Object.entries(isObj(v) ? v : {}).filter(([k, x]) => keep(k, x)));
   return {
     // DODD_HOME lets the plugin's hooks find this workspace from any folder (docs/lessons.md).
@@ -458,7 +461,7 @@ export function planAttach(opts) {
   try {
     readUserJson(path.join(home, STATE_FILE));
   } catch (e) {
-    return { ...base, fail: e.message, kind: 'file' };
+    return { ...base, fail: e.message };
   }
 
   // 1. The block in the instructions file.
@@ -537,7 +540,7 @@ export function planAttach(opts) {
       what: STATE_FILE,
       state: 'change',
       detail: detach ? `remove ${stateFile}` : `record what attach manages in ${stateFile}`,
-      apply: () => (detach ? fs.rmSync(stateFile, { force: true }) : writeFileAtomic(stateFile, nextState)),
+      apply: () => (detach ? fs.rmSync(stateFile, { force: true }) : writeFileAtomic(stateFile, nextState, { own: true })),
     });
   }
   return base;
@@ -558,7 +561,7 @@ export function applyAttach(plan) {
 
 /** Turn an attach plan (lib/attach.mjs) into a piece result for `mode`. Shared by claude-sync and codex-sync. */
 export function attachPieceResult(plan, mode, { piece = 'attach', fix } = {}) {
-  if (plan.fail) return { piece, state: 'fail', reason: 'refused', detail: plan.fail };
+  if (plan.fail) return { piece, state: 'fail', reason: 'refused', detail: mode === 'check' ? forReport(plan.fail) : plan.fail };
   const changes = plan.steps.filter((s) => s.state === 'change');
   const notes = [...plan.steps.filter((s) => s.state === 'skip').map((s) => `${s.what}: ${s.detail}`), ...plan.notes];
   const what = plan.steps.filter((s) => s.state !== 'skip').map((s) => s.what);

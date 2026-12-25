@@ -92,7 +92,7 @@ function readJson(file) {
 }
 
 /** Write JSON; links and rights as writeFileAtomic keeps them. */
-const writeAtomic = (file, data) => writeFileAtomic(file, JSON.stringify(data, null, 2) + "\n");
+const writeAtomic = (file, data, options) => writeFileAtomic(file, JSON.stringify(data, null, 2) + "\n", options);
 
 export function checkStatusline({ claudeDir, coreDir = DEFAULT_CORE, platform = process.platform } = {}) {
   const settingsPath = path.join(claudeDir, "settings.json");
@@ -158,7 +158,7 @@ export function applyStatuslinePlan(plan) {
       savedAt: new Date().toISOString(),
       hadStatusLine: plan.before !== null,
       statusLine: plan.before,
-    });
+    }, { own: true });
     next.statusLine = plan.after;
   } else if (plan.action === "undo") {
     if (plan.after) next.statusLine = plan.after;
@@ -320,7 +320,7 @@ export function applyClaudeMcpPlan(plan) {
       savedAt: new Date().toISOString(),
       hadDodd: plan.before !== null,
       dodd: plan.before,
-    });
+    }, { own: true });
     mcpServers.dodd = plan.after;
     next.mcpServers = mcpServers;
   } else if (plan.action === "undo") {
@@ -423,6 +423,8 @@ async function main() {
   const doAttach = !undo && (detach || only === "attach" || (!only && (wantAttach || isAttached("claude-code", claudeDir))));
   if (doAttach && !ws) throw new Error("attach needs the workspace: --ws <workspace> (or DODD_HOME)");
   if (doAttach && !fs.existsSync(path.join(ws, "content"))) throw new Error(`${path.resolve(ws)} has no content/ folder; is it a workspace?`);
+  // A damaged record says nothing about whose home this is: nothing in it is written.
+  if (!argv.includes("--check")) readUserJson(path.join(claudeDir, "dodd-attach.json"));
   const attachPlan = doAttach ? planAttach({ harness: "claude-code", ws, home: claudeDir, detach, skillLinks }) : null;
 
   if (argv.includes("--check")) {

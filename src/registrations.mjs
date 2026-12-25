@@ -105,7 +105,7 @@ export function readRecords(ws) {
   if (v.version !== undefined && v.version !== 1) throw new Error(`${recordFile(ws)} has version ${v.version}; this pack reads version 1`);
   return { version: 1, homes: v.homes && typeof v.homes === 'object' ? v.homes : {}, git: v.git && typeof v.git === 'object' ? v.git : {} };
 }
-export const writeRecords = (ws, records) => writeJson(recordFile(ws), records);
+export const writeRecords = (ws, records) => writeFileAtomic(recordFile(ws), renderJson(records), { own: true });
 
 // ---- the units ----
 

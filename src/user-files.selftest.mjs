@@ -13,7 +13,7 @@ import { applyClaudeMcpPlan, applyStatuslinePlan, checkStatusline, planClaudeMcp
 import { runCodexSync } from "./codex-sync.mjs";
 import { applyAttach, planAttach } from "./lib/attach.mjs";
 import { writeFileAtomic } from "./lib/codex-toml.mjs";
-import { readUserText } from "./lib/user-file.mjs";
+import { readableByOthers, readUserText } from "./lib/user-file.mjs";
 import { compareAgentsMd } from "./lib/codex-agents-md.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -252,25 +252,47 @@ try {
   });
   check("a rewritten file keeps its rights, and a new one is the user's alone", () => {
     const file = put(path.join(dir(), "a.json"), "{}");
+    const backup = put(path.join(dir(), "b.json"), "{}");
     const seen = [];
-    const { writeFileSync, chmodSync } = fs;
+    const { writeFileSync, chmodSync, statSync } = fs;
+    let created = 0o600;
     fs.writeFileSync = (f, data, o) => (seen.push(["write", o?.mode]), writeFileSync(f, data, o));
-    fs.chmodSync = (f, mode) => (seen.push(["chmod", mode]), chmodSync(f, mode));
-    const old = fs.statSync(file).mode & 0o777;
+    fs.chmodSync = (f, mode) => void seen.push(["chmod", mode]);
+    fs.statSync = (f) => {
+      if (String(f).endsWith(".tmp")) return { mode: created };
+      if (!fs.existsSync(f)) throw Object.assign(new Error("no such file"), { code: "ENOENT" });
+      return { mode: 0o640 };
+    };
     try {
       writeFileAtomic(file, "{}\n");
-      writeFileAtomic(path.join(dir(), "new.json"), "{}\n");
+      writeFileAtomic(path.join(dir(), "new.json"), "{}\n", { shared: true });
+      created = 0o640;
+      writeFileAtomic(file, "{}\n");
+      created = 0o644;
+      writeFileAtomic(backup, "{}\n", { own: true });
     } finally {
-      Object.assign(fs, { writeFileSync, chmodSync });
+      Object.assign(fs, { writeFileSync, chmodSync, statSync });
     }
-    const want = JSON.stringify([["write", 0o600], ["chmod", old], ["write", 0o600]]);
+    const want = JSON.stringify([["write", 0o600], ["chmod", 0o640], ["write", null], ["write", 0o600], ["write", 0o600], ["chmod", 0o600]]);
     return JSON.stringify(seen) === want ? "" : JSON.stringify(seen);
+  });
+  check("another user's reading right is seen where files have rights", () => {
+    const file = put(path.join(dir(), "c.json"), "{}");
+    const { statSync } = fs;
+    try {
+      fs.statSync = () => ({ mode: 0o100644 });
+      if (!readableByOthers(file, "linux") || readableByOthers(file, "win32")) return "not seen";
+      fs.statSync = () => ({ mode: 0o100600 });
+      return readableByOthers(file, "linux") ? "named although it is the user's alone" : "";
+    } finally {
+      fs.statSync = statSync;
+    }
   });
   check("--check says why a damaged file can't be read, and offers nothing", () => {
     const d = dir();
     put(path.join(d, "settings.json"), "{");
     const sl = checkStatusline({ claudeDir: d });
-    return sl.problem?.startsWith("can't be read") && !sl.configured ? "" : JSON.stringify(sl.problem);
+    return sl.problem?.startsWith("can't be read") && !/run this again/i.test(sl.problem) && !sl.configured ? "" : JSON.stringify(sl.problem);
   });
   check("a home of another workspace stops the whole run before any write", () => {
     const home = dir(), file = put(path.join(home, ".claude.json"), '{"mcpServers":{}}');
@@ -314,6 +336,41 @@ try {
       fs.writeFileSync = writeFileSync;
     }
     return fs.existsSync(plan.backupPath) && get(settings) ? "" : "the backup is gone";
+  });
+  for (const key of ["env", "enabledPlugins"]) {
+    check(`attach: a "${key}" of the wrong type in the workspace's settings is named, not empty`, () => {
+      const w = dir();
+      put(path.join(w, "content", "README.md"), "# Content\n");
+      put(path.join(w, ".claude", "settings.json"), JSON.stringify({ [key]: ["x"] }));
+      const fail = planAttach({ harness: "claude-code", ws: w, home: dir(), userHome: dir() }).fail ?? "";
+      return fail.includes(`"${key}"`) && fail.includes("settings.json") ? "" : fail.slice(0, 120) || "it was planned";
+    });
+  }
+  check("a write that fails leaves no temporary file", () => {
+    const d = dir(), file = put(path.join(d, "a.json"), "{}");
+    const { writeFileSync } = fs;
+    fs.writeFileSync = (f, data, o) => {
+      writeFileSync(f, "half", o);
+      throw new Error("disk full");
+    };
+    try {
+      writeFileAtomic(file, "{}\n");
+    } catch {
+      // the failed write
+    } finally {
+      fs.writeFileSync = writeFileSync;
+    }
+    return fs.readdirSync(d).join() === "a.json" ? "" : fs.readdirSync(d).join();
+  });
+  check("a damaged dodd-attach.json stops the whole run for that home", () => {
+    const home = dir(), file = put(path.join(home, ".claude.json"), "{}");
+    put(path.join(home, "dodd-attach.json"), "{");
+    const run = spawnSync(process.execPath, [path.join(HERE, "claude-sync.mjs"), "--ws", ws, "--claude-dir", home, "--claude-json", file, "--stdio", "--yes"], { env: { ...process.env, HOME: home, USERPROFILE: home, DODD_HOME: ws }, encoding: "utf8", timeout: 60000, windowsHide: true });
+    if (run.status === 0 || get(file) !== "{}") return "claude-sync wrote";
+    const c = dir(), config = put(path.join(c, "config.toml"), "a = 1\n");
+    put(path.join(c, "dodd-attach.json"), "{");
+    const said = JSON.stringify(codex(c, "mcp"));
+    return get(config) === "a = 1\n" && said.includes("dodd-attach.json") ? "" : said.slice(0, 160);
   });
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

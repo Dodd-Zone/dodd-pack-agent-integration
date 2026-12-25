@@ -92,13 +92,26 @@ export function readUserJson(file) {
   return { ...read, value };
 }
 
+/** A report says what is wrong; only a sync can be run again. */
+export const forReport = (text) => text.replace(/, then run this again|\. Run this again/g, "");
+
+/** Can other users of this computer read `file`? Only where a file has such rights. */
+export function readableByOthers(file, platform = process.platform) {
+  if (platform === "win32") return false;
+  try {
+    return (fs.statSync(file).mode & 0o044) !== 0;
+  } catch {
+    return false;
+  }
+}
+
 /** For a report: why a file that is there must not be written, or null (also for no file). */
 export function userFileTrouble(file, { json = true } = {}) {
   try {
     (json ? readUserJson : readUserText)(file);
     return null;
   } catch (e) {
-    return `can't be read: ${e.message}`;
+    return `can't be read: ${forReport(e.message)}`;
   }
 }
 

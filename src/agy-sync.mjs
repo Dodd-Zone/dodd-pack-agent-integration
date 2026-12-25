@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 import { AGY_RULE_CAP_BYTES, checkAgyPlugin, syncAgyPlugin } from "./lib/agy-plugin.mjs";
 import { buildAgentsMd, compareAgentsMd, perSource } from "./lib/codex-agents-md.mjs";
 import { writeFileAtomic } from "./lib/codex-toml.mjs";
+import { forReport } from "./lib/user-file.mjs";
 import { DEFAULT_MCP_PORT } from "./core.mjs";
 import { CORE_ROOT, installPath } from "./core.mjs";
 
@@ -225,6 +226,7 @@ if (want.has("agents-md")) {
     report.issues.push({ piece: "agents-md", reason: "over-cap", detail });
   } else {
     const cmp = compareAgentsMd(agentsPath, built);
+    if (CHECK && cmp.detail) cmp.detail = forReport(cmp.detail);
     if (CHECK) {
       report.pieces.agentsMd = {
         file: agentsPath,

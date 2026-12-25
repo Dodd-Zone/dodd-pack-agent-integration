@@ -52,7 +52,7 @@ import { DEFAULT_CAP, buildAgentsMd, compareAgentsMd, perSource } from './lib/co
 import { DEFAULT_MCP_PORT, mcpEndpointUrl } from './core.mjs';
 import { attachPieceResult, isAttached, planAttach } from './lib/attach.mjs';
 import { quoteCommandArg } from './lib/command-quote.mjs';
-import { assertUnchanged, isObject, readUserJson, readUserText } from './lib/user-file.mjs';
+import { assertUnchanged, forReport, isObject, readUserJson, readUserText } from './lib/user-file.mjs';
 
 const SCRIPT_CORE = installPath(CORE_ROOT);
 /** The Codex version this was built and checked against; older ones get a warning. */
@@ -436,6 +436,14 @@ export function runCodexSync(opts) {
     return { ...base, exit: 2, codex, pieces: only.map((piece) => ({ piece, state: 'skipped', reason: 'no-codex', detail: codex.why })) };
   }
   const ctx = { ...base, ws, home: opts.home || os.homedir(), raiseCap: opts.raiseCap, mcpUrl, attach: !!opts.attach || opts.only === 'attach', detach: !!opts.detach, skillLinks: opts.skillLinks };
+  // A damaged record says nothing about whose home this is: nothing in it is written.
+  if (mode !== 'check') {
+    try {
+      readUserJson(path.join(ctx.codexHome, 'dodd-attach.json'));
+    } catch (e) {
+      return { ...base, exit: 1, codex, pieces: only.map((piece) => ({ piece, state: 'fail', reason: 'unreadable', detail: e.message })) };
+    }
+  }
   const pieces = only.map((piece) => {
     try {
       return RUN[piece](ctx);
@@ -444,6 +452,7 @@ export function runCodexSync(opts) {
     }
   });
   const bad = pieces.some((p) => p.state === 'fail' || (mode === 'check' && p.state === 'drift'));
+  if (mode === 'check') for (const p of pieces) if (p.detail) p.detail = forReport(p.detail);
   return { ...base, exit: bad ? 1 : 0, codex, pieces };
 }
 
