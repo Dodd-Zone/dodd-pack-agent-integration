@@ -149,8 +149,9 @@ changes and `--json` prints the result.
 
 | | Claude Code | Codex | Antigravity |
 | --- | --- | --- | --- |
-| Windows | sync, uninstall | sync, uninstall, Git checks | sync (plugin), uninstall |
-| Linux/WSL | the same, in CI | the same, in CI | the same, in CI |
+| Windows | sync, uninstall | sync, uninstall | sync (plugin), uninstall |
+| Linux | the same, in CI | the same, in CI | the same, in CI |
+| WSL | unverified | unverified | unverified |
 | macOS | unverified | unverified | unverified |
 
 Git checks do not depend on the harness. They hold for any process that runs `git`, including

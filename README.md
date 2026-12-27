@@ -66,8 +66,8 @@ dodd packs install agent-integration         # shows what it would install; chan
 dodd packs install agent-integration --yes   # installs its newest release that fits the core
 ```
 
-Add the line it prints to `moduleRoots` in the workspace's `dodd.config.yaml`
-(`- ../packages/dodd-pack-agent-integration/modules`). Then run `dodd sync codex` (or `claude-code`,
+The command adds the pack to `moduleRoots` in the workspace's `dodd.config.yaml` (on Dodd before
+0.66.1, add the line it prints yourself). Then run `dodd sync codex` (or `claude-code`,
 `antigravity`) as before: the core hands the work to this pack. The pack has no dependencies of its
 own; it uses the core's.
 
