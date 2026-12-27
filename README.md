@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(max-width: 640px)" srcset="docs/assets/banner-phone-dark.svg">
-  <img src="docs/assets/banner-dark.svg" width="100%" alt="Dōdd Agent integration pack. Connect Claude Code, Codex and Antigravity.">
+  <img src="docs/assets/banner-dark.svg" width="100%" alt="Dodd Agent integration pack. Connect Claude Code, Codex and Antigravity.">
 </picture>
 
 <p>
@@ -15,9 +15,9 @@
 
 </div>
 
-An optional pack for [Dōdd](https://github.com/Dodd-Zone/dodd). It sets up Claude Code, Codex and
-Antigravity homes for a Dōdd workspace: the `dodd sync <host>` command, an `--uninstall` that puts
-back what each home had before, and Dōdd's Git checks (on by default in the workspace, opt-in per
+An optional pack for [Dodd](https://github.com/Dodd-Zone/dodd). It sets up Claude Code, Codex and
+Antigravity homes for a Dodd workspace: the `dodd sync <host>` command, an `--uninstall` that puts
+back what each home had before, and Dodd's Git checks (on by default in the workspace, opt-in per
 project repository). See [docs/agent-integration.md](docs/agent-integration.md).
 
 **Contents:** [What you get](#what-you-get) · [Install](#install) · [How it plugs in](#how-it-plugs-in) ·
@@ -30,7 +30,7 @@ project repository). See [docs/agent-integration.md](docs/agent-integration.md).
 <td width="50%" valign="top">
 <img src="docs/assets/icons/sync.svg" width="40" alt=""><br>
 <b><code>dodd sync &lt;host&gt;</code></b><br>
-<sub>Registers the Dōdd MCP server, hooks and skills in a Claude Code, Codex or Antigravity home. With the pack off, the core's built-in copy of the same code runs.</sub>
+<sub>Registers the Dodd MCP server, hooks and skills in a Claude Code, Codex or Antigravity home. With the pack off, the core's built-in copy of the same code runs.</sub>
 </td>
 <td width="50%" valign="top">
 <img src="docs/assets/icons/undo.svg" width="40" alt=""><br>
@@ -91,7 +91,7 @@ own; it uses the core's.
 
 ## How it plugs in
 
-<img src="docs/assets/pack-dark.png" width="100%" alt="Agent integration pack: dodd packs install agent-integration --yes, the core's gate, then its one contribution, the agent-sync command, and where it shows: dodd sync for claude-code, codex and antigravity, and, through its git-checks subcommand, Dōdd's Git checks in the workspace and opted-in repositories.">
+<img src="docs/assets/pack-dark.png" width="100%" alt="Agent integration pack: dodd packs install agent-integration --yes, the core's gate, then its one contribution, the agent-sync command, and where it shows: dodd sync for claude-code, codex and antigravity, and, through its git-checks subcommand, Dodd's Git checks in the workspace and opted-in repositories.">
 
 The pack has one contribution, the `agent-sync` command (`bin/agent-sync.mjs`). `dodd sync <host>`
 and the core's sync scripts hand their work to it while the pack is active. It reads and writes the
@@ -136,5 +136,5 @@ MIT. See [LICENSE](LICENSE). Copyright (c) 2026 Dodd contributors.
 
 <div align="center">
 <br>
-<sub><a href="https://dodd.zone">dodd.zone</a> · A pack for the <a href="https://github.com/Dodd-Zone/dodd">Dōdd core</a> · Works with Claude Code, Codex and Antigravity · MIT licensed</sub>
+<sub><a href="https://dodd.zone">dodd.zone</a> · A pack for the <a href="https://github.com/Dodd-Zone/dodd">Dodd core</a> · Works with Claude Code, Codex and Antigravity · MIT licensed</sub>
 </div>
