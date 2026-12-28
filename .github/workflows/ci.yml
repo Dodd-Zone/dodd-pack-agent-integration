@@ -2,12 +2,14 @@ name: CI
 
 # The pack's checks against a released Dodd core, on GitHub-hosted runners. oldest and newest are the two ends
 # of host.core. A pull request runs four of the eight mixes of system, Node and core, so that every pair occurs.
-# The merge into stage runs the same four on the merged code, and main runs the other four.
+# A change to text alone runs too, and the merge into stage runs nothing again. main runs the other four, and once a
+# week as well: a new core can break a pack that nobody changed.
 on:
   pull_request:
-    paths-ignore: ["**/*.md", "docs/**"]
   push:
-    branches: [main, stage]
+    branches: [main]
+  schedule:
+    - cron: "23 3 * * 1"
   workflow_dispatch:
     inputs:
       core-ref:
@@ -18,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
