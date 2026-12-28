@@ -98,7 +98,7 @@ Two hooks, `pre-commit` and `pre-push`, run `bin/git-check.mjs`:
   secret rules (token shapes, private-key blocks) and the pack's own in
   `src/secret-rules.mjs`: Anthropic, OpenAI, Google, Stripe, GitLab, npm, Hugging Face and
   Telegram keys, Slack webhooks, AWS session keys and PGP private keys. Values that look like
-  placeholders (a run of x or 0, "example", "your") pass. Only added lines are read, and the
+  placeholders (a run of x or 0, "example", "your") pass, but not a whole key with such a word beside it. Only added lines are read, and the
   finding is shown masked.
 - **pre-push** refuses an update or delete of a protected branch. The list is the git guard's:
   `main` of the core repository, profiles' `protectedBranches` and `DODD_PROTECTED_BRANCHES`.
