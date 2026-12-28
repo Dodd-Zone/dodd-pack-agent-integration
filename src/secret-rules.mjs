@@ -21,3 +21,13 @@ export const EXTRA_SECRETS = [
   { id: 'token-aws-session', re: /\bASIA[0-9A-Z]{16}\b/g },
   { id: 'private-key-pgp', re: /-----BEGIN PGP PRIVATE KEY BLOCK-----/g },
 ].map((r) => ({ ...r, secret: true, ok: (m) => placeholder(m) }));
+
+/**
+ * Every rule of the pre-commit check: the pack's, then the core's. The core has its own shapes for some of
+ * the same keys, and those must let the placeholders through as well. The pack's come first, because
+ * the finding of the first rule is the one that is shown.
+ */
+export const secretRules = (generic) => [
+  ...EXTRA_SECRETS,
+  ...generic.filter((r) => r.secret).map((r) => ({ ...r, ok: (m, groups) => placeholder(m) || !!r.ok?.(m, groups) })),
+];
