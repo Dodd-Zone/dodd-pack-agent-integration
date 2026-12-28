@@ -5,7 +5,9 @@
 //
 // The self-test builds every positive at run time, so this repository holds no key-shaped string.
 
-const placeholder = (m) => /(x{6,}|X{6,}|0{12,}|\*{4,}|example|your|placeholder|redacted|dummy)/i.test(m);
+const PLACEHOLDER = /[-_]*(?:x{6,}|0{12,}|\*{4,}|example|your|placeholder|redacted|dummy)[-_]*/i;
+/** The match is a placeholder, and not a whole key with such a word right beside it ("<key>-example"). */
+const placeholder = (m, re) => PLACEHOLDER.test(m) && !m.split(PLACEHOLDER).some((part) => new RegExp(re.source, re.flags.replace('g', '')).test(part));
 
 export const EXTRA_SECRETS = [
   { id: 'token-anthropic', re: /\bsk-ant-(?:api|admin|oat)\d{2}-[A-Za-z0-9_-]{20,}/g },
@@ -20,7 +22,7 @@ export const EXTRA_SECRETS = [
   { id: 'webhook-slack', re: /https:\/\/hooks\.slack\.com\/services\/T[0-9A-Z]{6,}\/B[0-9A-Z]{6,}\/[0-9A-Za-z]{20,}/g },
   { id: 'token-aws-session', re: /\bASIA[0-9A-Z]{16}\b/g },
   { id: 'private-key-pgp', re: /-----BEGIN PGP PRIVATE KEY BLOCK-----/g },
-].map((r) => ({ ...r, secret: true, ok: (m) => placeholder(m) }));
+].map((r) => ({ ...r, secret: true, ok: (m) => placeholder(m, r.re) }));
 
 /**
  * Every rule of the pre-commit check: the pack's, then the core's. The core has its own shapes for some of
@@ -29,5 +31,5 @@ export const EXTRA_SECRETS = [
  */
 export const secretRules = (generic) => [
   ...EXTRA_SECRETS,
-  ...generic.filter((r) => r.secret).map((r) => ({ ...r, ok: (m, groups) => placeholder(m) || !!r.ok?.(m, groups) })),
+  ...generic.filter((r) => r.secret).map((r) => ({ ...r, ok: (m, groups) => placeholder(m, r.re) || !!r.ok?.(m, groups) })),
 ];

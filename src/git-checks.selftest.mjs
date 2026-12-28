@@ -107,6 +107,15 @@ try {
     check(`secret shape ${id}: found once, and its placeholder by no rule`, hit.length === 1 && hit[0].rule === id && !refused.length, JSON.stringify({ hit, refused }));
   }
   check('secret shape private-key-pgp: found', secretFindings(asDiff(['-----BEGIN PGP ', 'PRIVATE KEY BLOCK-----'].join('')), rules).some((f) => f.rule === 'private-key-pgp'));
+  // The word stands beside a whole key and not in it. The core's shapes read on over "-", "_" and letters.
+  const beside = {
+    ...Object.fromEntries(Object.entries(shapes).map(([id, make]) => [id, make(r)])),
+    'token-jwt': ['ey', 'J', r(20), '.', r(30), '.', r(43)].join(''),
+    'token-slack': ['xo', 'xb-', r(12), '-', r(12), '-', r(24)].join(''),
+    'token-github': TOKEN,
+  };
+  const through = Object.entries(beside).filter(([, key]) => !secretFindings(asDiff(`${key}-example`), rules).length).map(([id]) => id);
+  check('a whole key with a placeholder word right behind it is refused', !through.length, through.join());
   const bothKeys = secretFindings(asDiff(`${shapes['token-npm'](r)} ${shapes['token-gitlab'](r)}`), rules);
   check('two secrets in one line are both named', bothKeys.map((f) => f.rule).sort().join() === 'token-gitlab,token-npm', JSON.stringify(bothKeys));
   const plusPlus = ['diff --git a/n b/n', '--- a/n', '+++ b/n.txt', '@@ -0,0 +1 @@', `+++ ${TOKEN}`].join('\n');
