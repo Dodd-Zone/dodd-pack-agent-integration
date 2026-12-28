@@ -1,7 +1,7 @@
 # Diagram sources
 
 Each `*.html` file here is the source of one PNG one folder up (`<name>-dark.png`).
-Dōdd is dark only, so its pictures are too. The files use the dodd.zone Carbon tokens and the
+Dodd is dark only, so its pictures are too. The files use the dodd.zone Carbon tokens and the
 fonts in `fonts/` (SIL Open Font License; the licence texts are beside them), and load
 nothing remote.
 
