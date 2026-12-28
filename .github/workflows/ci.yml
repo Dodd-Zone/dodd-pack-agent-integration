@@ -47,7 +47,7 @@ jobs:
         working-directory: pack
         shell: bash
     steps:
-      - uses: Dodd-Zone/.github/actions/pack-setup@f31ddd4443be63000c463527f50c58fd1010bb1a
+      - uses: Dodd-Zone/.github/actions/pack-setup@7ac8e2fb303aa1c65657c8ec85e7f09796bdf853
         with:
           core: ${{ inputs.core-ref || matrix.core-ref }}
           node: ${{ matrix.node }}
