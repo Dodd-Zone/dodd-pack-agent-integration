@@ -449,6 +449,19 @@ const piece = (res, name) => res.pieces.find((p) => p.piece === name);
   check('codex-hook CLI: bad stdin, exit 0, stdout {} and nothing on stderr', r.status === 0 && r.stdout === '{}' && r.stderr === '', JSON.stringify({ s: r.status, o: r.stdout, e: r.stderr }));
 }
 
+// ------------------------------------------------------------ AGENTS.md is the one this core writes
+{
+  // With the workspace's copy of Dodd's rules, which a core from 0.67 writes and Codex would not load by itself.
+  const rws = path.join(tmp, 'rules-ws');
+  put(path.join(rws, '.claude', 'rules', 'dodd-core.md'), '# The copy of the rules\n');
+  const own = await importCore('ops/scripts/lib/codex-agents-md.mjs');
+  for (const [what, claude] of [['alone', '# ws\n'], ['imported by CLAUDE.md', '# ws\n\n@.claude/rules/dodd-core.md\n']]) {
+    put(path.join(rws, 'CLAUDE.md'), claude);
+    const mine = buildAgentsMd(rws, CORE, { home: tmp }).text;
+    check(`AGENTS.md is the one this core writes, the rules file ${what}`, mine === own.buildAgentsMd(rws, CORE, { home: tmp }).text, mine);
+  }
+}
+
 // ------------------------------------------------------------ instruction-imports: generated files are leaves
 {
   const iws = path.join(tmp, 'iws');

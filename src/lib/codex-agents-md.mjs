@@ -3,7 +3,9 @@
 // Codex has no @imports and reads one AGENTS.md per directory, so codex-sync
 // writes one file: a short Codex preamble (the core's Codex.core.md without its
 // "Read CLAUDE.core.md" bridge paragraph, since that content is now inline),
-// then the workspace CLAUDE.md with every @import inlined, recursively. Nothing
+// then the workspace's copy of Dodd's rules (.claude/rules/dodd-core.md, which Codex
+// does not load by itself) unless CLAUDE.md imports it, then the workspace
+// CLAUDE.md with every @import inlined, recursively. Nothing
 // else is stripped: a block another tool manages between HTML comment markers
 // stays as it is, so that tool keeps editing CLAUDE.md, the source.
 //
@@ -15,7 +17,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { GENERATED_PREFIX, instructionReferences } from '../core.mjs';
+import { CORE_RULES_FILE, GENERATED_PREFIX, instructionReferences } from '../core.mjs';
 import { readUserText } from './user-file.mjs';
 
 /** Bumped when the output format changes, so every generated file becomes stale. */
@@ -131,19 +133,28 @@ export function buildAgentsMd(ws, core, { home = os.homedir(), maxDepth = MAX_DE
   } catch (e) {
     issues.push({ kind: 'missing', file: preambleFile, message: `the Codex preamble ${e.code === 'ENOENT' ? 'does not exist' : `cannot be read (${e.code})`}` });
   }
+  const has = (file) => flat.sources.some((s) => canonical(s.file) === canonical(file));
+  let rulesText = '';
+  const rulesFile = CORE_RULES_FILE && path.join(ws, CORE_RULES_FILE);
+  if (rulesFile && fs.existsSync(rulesFile) && !has(rulesFile)) {
+    const rules = flattenImports(rulesFile, { home, maxDepth });
+    issues.push(...rules.issues);
+    sources.push(...rules.sources);
+    rulesText = `${rules.text.replace(/\n+$/, '')}\n\n`;
+  }
   sources.push(...flat.sources);
   // The workspace's everywhere add-on (docs/attach.md): attach puts it in every session's
   // home instructions; a session in the workspace that reads only this file gets it too.
   // Appended unless CLAUDE.md already imports it.
   let addonText = '';
   const addonFile = path.join(ws, ADDON_FILE);
-  if (fs.existsSync(addonFile) && !flat.sources.some((s) => canonical(s.file) === canonical(addonFile))) {
+  if (fs.existsSync(addonFile) && !has(addonFile)) {
     const addon = flattenImports(addonFile, { home, maxDepth });
     issues.push(...addon.issues);
     sources.push(...addon.sources);
     addonText = `\n\n${stripFrontmatter(addon.text).replace(/\n+$/, '')}`;
   }
-  const body = `\n${codexPreamble(preambleText)}\n\n${flat.text.replace(/\n+$/, '')}${addonText}\n`;
+  const body = `\n${codexPreamble(preambleText)}\n\n${rulesText}${flat.text.replace(/\n+$/, '')}${addonText}\n`;
   const sourcesHash = sourcesHashOf(ws, sources);
   const text = `${header(sources.map((s) => rel(ws, s.file)), sourcesHash, sha(body))}\n${body}`;
   return { text, bytes: Buffer.byteLength(text), sources: sources.map(({ file, bytes }) => ({ file, rel: rel(ws, file), bytes })), issues, sourcesHash };
