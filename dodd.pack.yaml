@@ -7,9 +7,9 @@ packApi: 1
 # The core's shim runs `agent-sync` (ops/scripts/lib/agent-integration-shim.mjs) and its activation
 # store feeds skill delivery. The copied sync code imports core internals (x-core-internals), so
 # the range ends at the newest core this release was checked against. src/core.mjs covers what
-# differs between these versions. Tested on core 0.60.0, 0.61.0 and 0.65.0.
+# differs between these versions. Tested on core 0.60.0, 0.61.0, 0.65.0, 0.66.3 and what becomes 0.67.
 host:
-  core: ">=0.60.0 <0.67.0"
+  core: ">=0.60.0 <0.68.0"
 requires:
   capabilities: []
 contributions:
@@ -26,6 +26,7 @@ x-core-internals:
     - ops/scripts/lib/staging.mjs
     - ops/scripts/lib/versions.mjs
     - ops/scripts/lib/mcp-config.mjs
+    - packages/core-lib/src/core-rules.mjs
     - packages/activation/src/index.mjs
     - ops/scripts/lib/instruction-imports.mjs
     - ops/scripts/lib/leak-rules.mjs
