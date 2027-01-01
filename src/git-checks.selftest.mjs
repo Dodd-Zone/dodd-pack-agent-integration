@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { CORE_ROOT, importCore, protectedBranches, pushRepos } from './core.mjs';
 import { protectedUpdates, secretFindings } from '../bin/git-check.mjs';
 import { MARK, applyGitChecks, planGitChecks, runGitChecks } from './git-checks.mjs';
-import { EXTRA_SECRETS } from './secret-rules.mjs';
+import { secretRules } from './secret-rules.mjs';
 import crypto from 'node:crypto';
 
 const PACK = fileURLToPath(new URL('..', import.meta.url));
@@ -61,7 +61,7 @@ const TOKEN = ['gh', 'p_', 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'].join('');
 
 try {
   // ---------------------------------------------------------------- the checks themselves
-  const rules = (await importCore('ops/scripts/lib/leak-rules.mjs')).GENERIC.filter((g) => g.secret);
+  const rules = secretRules((await importCore('ops/scripts/lib/leak-rules.mjs')).GENERIC);
   const diff = ['diff --git a/x b/x', '+++ b/conf.txt', '@@ -0,0 +1,2 @@', '+name = 1', `+token = ${TOKEN}`].join('\n');
   const found = secretFindings(diff, rules);
   check('secretFindings: a token shape in an added line is found, masked, with its file and line', found.length === 1 && found[0].file === 'conf.txt' && found[0].line === 2 && !found[0].shown.includes(TOKEN), JSON.stringify(found));
@@ -98,16 +98,28 @@ try {
     'webhook-slack': (f) => ['https://hooks.', 'slack.com/services/', 'T', R(8), '/B', R(8), '/', f(24)].join(''),
     'token-aws-session': () => ['AS', 'IA', R(16)].join(''),
   };
-  const allRules = [...rules, ...EXTRA_SECRETS];
   const asDiff = (text) => ['diff --git a/k b/k', '+++ b/k.env', '@@ -0,0 +1 @@', `+KEY=${text}`].join('\n');
   for (const [id, make] of Object.entries(shapes)) {
-    const hit = secretFindings(asDiff(make(r)), allRules);
+    const hit = secretFindings(asDiff(make(r)), rules);
     const fake = id === 'token-aws-session' ? ['AS', 'IA', 'X'.repeat(16)].join('') : make((n) => 'x'.repeat(n));
-    check(`secret shape ${id}: found, and its placeholder is not`, hit.some((f) => f.rule === id) && !secretFindings(asDiff(fake), allRules).some((f) => f.rule === id), JSON.stringify(hit));
+    // By no rule of the pack or of any supported core: the core has its own shapes for some of these keys.
+    const refused = secretFindings(asDiff(fake), rules);
+    check(`secret shape ${id}: found once, and its placeholder by no rule`, hit.length === 1 && hit[0].rule === id && !refused.length, JSON.stringify({ hit, refused }));
   }
-  check('secret shape private-key-pgp: found', secretFindings(asDiff(['-----BEGIN PGP ', 'PRIVATE KEY BLOCK-----'].join('')), allRules).some((f) => f.rule === 'private-key-pgp'));
+  check('secret shape private-key-pgp: found', secretFindings(asDiff(['-----BEGIN PGP ', 'PRIVATE KEY BLOCK-----'].join('')), rules).some((f) => f.rule === 'private-key-pgp'));
+  // The word stands beside a whole key and not in it. The core's shapes read on over "-", "_" and letters.
+  const beside = {
+    ...Object.fromEntries(Object.entries(shapes).map(([id, make]) => [id, make(r)])),
+    'token-jwt': ['ey', 'J', r(20), '.', r(30), '.', r(43)].join(''),
+    'token-slack': ['xo', 'xb-', r(12), '-', r(12), '-', r(24)].join(''),
+    'token-github': TOKEN,
+  };
+  const through = Object.entries(beside).filter(([, key]) => !secretFindings(asDiff(`${key}-example`), rules).length).map(([id]) => id);
+  check('a whole key with a placeholder word right behind it is refused', !through.length, through.join());
+  const bothKeys = secretFindings(asDiff(`${shapes['token-npm'](r)} ${shapes['token-gitlab'](r)}`), rules);
+  check('two secrets in one line are both named', bothKeys.map((f) => f.rule).sort().join() === 'token-gitlab,token-npm', JSON.stringify(bothKeys));
   const plusPlus = ['diff --git a/n b/n', '--- a/n', '+++ b/n.txt', '@@ -0,0 +1 @@', `+++ ${TOKEN}`].join('\n');
-  const pp2 = secretFindings(plusPlus, allRules);
+  const pp2 = secretFindings(plusPlus, rules);
   check('an added line that starts with "++ " is read, not taken as a file header', pp2.length === 1 && pp2[0].file === 'n.txt', JSON.stringify(pp2));
 
   // ---------------------------------------------------------------- the installed hook fails open on its own

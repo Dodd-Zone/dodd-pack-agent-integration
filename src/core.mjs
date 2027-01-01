@@ -34,7 +34,16 @@ export function coreAtLeast(version, root = CORE_ROOT) {
   }
 }
 
-export const { catalogAllows, catalogForCore } = await importCore('ops/parity/capabilities.mjs');
+const capabilities = await importCore('ops/parity/capabilities.mjs');
+export const { catalogAllows, catalogForCore } = capabilities;
+/** Where the core keeps the skills for developing Dodd; null on a core that has them among its other skills. */
+export const MAINTAINER_SKILLS = capabilities.MAINTAINER_SKILLS ?? null;
+/** Does the running core have this file? What it can do is read from that, not from its version number. */
+export const coreHas = (rel) => fs.existsSync(path.join(CORE_ROOT, ...rel.split('/')));
+/** The workspace's copy of Dodd's rules, from core 0.67; null on a core that writes none. */
+export const CORE_RULES_FILE = coreHas('packages/core-lib/src/core-rules.mjs')
+  ? (await importCore('packages/core-lib/src/core-rules.mjs')).CORE_RULES_FILE
+  : null;
 export const { isStagingWorkspace } = await importCore('ops/scripts/lib/staging.mjs');
 export const { installPath, samePath } = await importCore('ops/scripts/lib/versions.mjs');
 export const { DEFAULT_MCP_PORT, isLocalDoddMcpUrl, mcpEndpointUrl } = await importCore('ops/scripts/lib/mcp-config.mjs');

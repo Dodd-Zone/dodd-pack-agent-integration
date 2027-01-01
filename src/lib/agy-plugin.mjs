@@ -3,7 +3,8 @@
 //   - plugin.json       manifest
 //   - mcp_config.json   shared Streamable HTTP Dodd MCP endpoint (or legacy stdio with --stdio)
 //   - hooks.json        SessionStart, PreInvocation, PostInvocation, PreToolUse and Stop wired to agy-hook.mjs
-//   - skills/<s/>       every skill from <core>/plugins/dodd/skills (and installed packs)
+//   - skills/<s/>       every skill from <core>/plugins/dodd/skills (and installed packs), and from
+//                       <core>/plugins/dodd-maintainer/skills when the workspace enables that plugin
 //   - agents/admin.md   dodd-admin subagent with Antigravity frontmatter
 //   - rules/content.md  path-scoped content rule (trigger: glob, globs: "**/content/**")
 
@@ -13,7 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_MCP_PORT, mcpEndpointUrl } from "../core.mjs";
 import { catalogAllows, catalogForCore } from "../core.mjs";
-import { CORE_ROOT, coreAtLeast, fallbackHeldRoots, importCore } from "../core.mjs";
+import { CORE_ROOT, MAINTAINER_SKILLS, coreAtLeast, fallbackHeldRoots, importCore } from "../core.mjs";
 import { quoteCommandArg } from "./command-quote.mjs";
 
 const SCRIPT_CORE = CORE_ROOT;
@@ -115,6 +116,19 @@ export function discoverPackRoots(workspace, core, gate = packGate) {
   return found.filter((f) => !held.has(f.packDir)).map((f) => f.packDir);
 }
 
+/** Does the workspace enable the plugin for developing Dodd (enabledPlugins in its .claude settings, as for Claude Code)? */
+function maintainerPluginOn(ws) {
+  const id = "dodd-maintainer@dodd";
+  const set = ["settings.local.json", "settings.json"].map((name) => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(ws, ".claude", name), "utf8").replace(/^\uFEFF/, ""))?.enabledPlugins?.[id];
+    } catch {
+      return undefined; // no file, or one that can't be read
+    }
+  });
+  return (set[0] ?? set[1]) === true;
+}
+
 /** A path in a hook command, with forward slashes. Antigravity runs it through cmd.exe on Windows, else sh. */
 const quoteCmd = (p) => quoteCommandArg(p.split(path.sep).join("/"), { quotes: "double", bare: true });
 
@@ -204,7 +218,8 @@ export function buildAgyPluginFiles({
   // Skills from core + packs
   const packRoots = discoverPackRoots(ws, core);
   const coreSkillRoot = path.join(core, "plugins", "dodd", "skills");
-  const skillRoots = [coreSkillRoot];
+  const coreSkillRoots = [coreSkillRoot, ...(MAINTAINER_SKILLS && maintainerPluginOn(ws) ? [path.join(core, MAINTAINER_SKILLS)] : [])];
+  const skillRoots = [...coreSkillRoots];
   for (const pack of packRoots) {
     const pluginsDir = path.join(pack, "plugins");
     if (fs.existsSync(pluginsDir)) {
@@ -218,7 +233,7 @@ export function buildAgyPluginFiles({
   }
   let skillCount = 0;
   for (const sr of skillRoots) {
-    const catalogManaged = sr === coreSkillRoot;
+    const catalogManaged = coreSkillRoots.includes(sr);
     if (!fs.existsSync(sr)) continue;
     for (const ent of fs.readdirSync(sr, { withFileTypes: true })) {
       if (!ent.isDirectory()) continue;
@@ -274,7 +289,9 @@ export function buildAgyPluginFiles({
         "  - search_web",
         "---",
         "",
-        body.trimStart(),
+        // As the running core writes it: Antigravity fills in no plugin placeholder, so a core that uses one
+        // (it is the one with a separate maintainer plugin) names its own folder here.
+        (catalogManaged && MAINTAINER_SKILLS ? body.replaceAll("${CLAUDE_PLUGIN_ROOT}", () => path.join(core, "plugins", "dodd")) : body).trimStart(),
       ].join("\n");
       files.set(`agents/${ent.name}`, agyMd.endsWith("\n") ? agyMd : `${agyMd}\n`);
       agentCount++;

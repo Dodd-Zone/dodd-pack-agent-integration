@@ -46,7 +46,11 @@ and links each approved copy's folder. The pack checks no digests and approves n
 - **Uninstall** detaches a home the pack attached, so its skill links go. The user's own skills
   stay.
 
-The Antigravity plugin holds the core's own plugin skills (release bytes), as before.
+The Antigravity plugin holds the core's own plugin skills (release bytes), as before; from core 0.67 the
+skills of `dodd-maintainer` too, when the workspace enables that plugin.
+
+From core 0.67 a workspace holds its own copy of Dodd's rules, `.claude/rules/dodd-core.md`. Codex and
+Antigravity do not load that file by themselves, so the generated `AGENTS.md` includes it.
 
 **Known difference.** A session started *inside* the workspace loads
 `.claude/skills` and `.agents/skills` from the working files itself; Dodd does not deliver
@@ -149,8 +153,9 @@ changes and `--json` prints the result.
 
 | | Claude Code | Codex | Antigravity |
 | --- | --- | --- | --- |
-| Windows | sync, uninstall | sync, uninstall, Git checks | sync (plugin), uninstall |
-| Linux/WSL | the same, in CI | the same, in CI | the same, in CI |
+| Windows | sync, uninstall | sync, uninstall | sync (plugin), uninstall |
+| Linux | the same, in CI | the same, in CI | the same, in CI |
+| WSL | unverified | unverified | unverified |
 | macOS | unverified | unverified | unverified |
 
 Git checks do not depend on the harness. They hold for any process that runs `git`, including

@@ -109,7 +109,8 @@ for (const [platform, form, value, want] of EXACT) {
 }
 check("the platform defaults to this one", quoteCommandArg("a $x") === quoteCommandArg("a $x", { platform: process.platform }));
 
-// The copies in src/lib are the core's files below their first note, on every core that has them.
+// The copies in src/lib are the core's files below their first note, on every core that has them. One line
+// may differ: from 0.67 the core starts programs through a file of its own, which older cores don't have.
 for (const name of ["command-quote.mjs", "command-shells.mjs"]) {
   const file = path.join(CORE_ROOT, "packages", "core-lib", "src", name);
   if (!fs.existsSync(file)) {
@@ -118,7 +119,7 @@ for (const name of ["command-quote.mjs", "command-shells.mjs"]) {
   }
   const lf = (text) => text.replace(/\r\n/g, "\n");
   const copy = lf(fs.readFileSync(fileURLToPath(new URL(`./lib/${name}`, import.meta.url)), "utf8"));
-  check(`${name}: the copy equals the core's file`, copy.slice(copy.indexOf("\n\n") + 2) === lf(fs.readFileSync(file, "utf8")));
+  check(`${name}: the copy equals the core's file`, copy.slice(copy.indexOf("\n\n") + 2) === lf(fs.readFileSync(file, "utf8")).replace('import { spawnSync } from "./child-process.mjs";', 'import { spawnSync } from "node:child_process";'));
 }
 
 console.log(`\n${pass}/${total} passed`);

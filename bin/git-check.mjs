@@ -15,7 +15,7 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EXTRA_SECRETS } from '../src/secret-rules.mjs';
+import { secretRules } from '../src/secret-rules.mjs';
 
 const say = (s) => process.stderr.write(`Dodd Git checks: ${s}\n`);
 
@@ -24,7 +24,7 @@ function argVal(argv, name) {
   return i >= 0 ? argv[i + 1] : undefined;
 }
 
-/** Secret-looking additions in a unified diff: [{ file, line, rule, shown }]. */
+/** Secret-looking additions in a unified diff: [{ file, line, rule, shown }]. One that two rules find is named once. */
 export function secretFindings(diff, rules) {
   const out = [];
   let file = null;
@@ -49,9 +49,13 @@ export function secretFindings(diff, rules) {
     }
     if (header || !raw.startsWith('+')) continue;
     const text = raw.slice(1);
+    const seen = [];
     for (const rule of rules) {
       for (const m of text.matchAll(new RegExp(rule.re.source, rule.re.flags.includes('g') ? rule.re.flags : `${rule.re.flags}g`))) {
         if (rule.ok?.(m[0], m)) continue;
+        const end = m.index + m[0].length;
+        if (seen.some((s) => m.index < s.end && s.start < end)) continue;
+        seen.push({ start: m.index, end });
         out.push({ file, line, rule: rule.id, shown: `${m[0].slice(0, 6)}…(${m[0].length} chars)` });
       }
     }
@@ -93,7 +97,7 @@ async function main(argv) {
       say('could not read the staged changes, so the secret check did not run.');
       return 0;
     }
-    const found = secretFindings(r.stdout, [...core.GENERIC.filter((g) => g.secret), ...EXTRA_SECRETS]);
+    const found = secretFindings(r.stdout, secretRules(core.GENERIC));
     if (!found.length) return 0;
     for (const f of found.slice(0, 10)) say(`${f.file}:${f.line} looks like a secret (${f.rule}: ${f.shown}).`);
     say('commit refused. Remove the secret from the staged changes; if it is not one, commit with DODD_GIT_CHECKS=0.');

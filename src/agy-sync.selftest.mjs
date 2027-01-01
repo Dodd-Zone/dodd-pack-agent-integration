@@ -119,7 +119,7 @@ try {
         Array.isArray(hooks.hooks?.PostInvocation) &&
         Array.isArray(hooks.hooks?.PreToolUse) &&
         Array.isArray(hooks.hooks?.Stop) &&
-        fs.existsSync(path.join(pluginDir, "skills", "ship", "SKILL.md")) &&
+        fs.existsSync(path.join(pluginDir, "skills", "session-summary", "SKILL.md")) &&
         fs.existsSync(path.join(pluginDir, "skills", "pack-skill", "SKILL.md")) &&
         adminMd.includes("name: dodd-admin") &&
         adminMd.includes("subagent: true") &&
@@ -289,6 +289,11 @@ try {
     const [mine, core] = [buildAgyPluginFiles, own.buildAgyPluginFiles].map((build) => build({ workspace, coreRoot: CORE }).files);
     const differ = [...new Set([...mine.keys(), ...core.keys()])].filter((name) => mine.get(name) !== core.get(name));
     check("every plugin file is the one this core writes", mine.has("rules/content.md") && differ.length === 0, differ.join(", "));
+    // The same with the plugin for developing Dodd enabled, whose skills a core from 0.67 keeps apart.
+    fs.writeFileSync(path.join(workspace, ".claude", "settings.local.json"), JSON.stringify({ enabledPlugins: { "dodd-maintainer@dodd": true } }));
+    const [withMine, withCore] = [buildAgyPluginFiles, own.buildAgyPluginFiles].map((build) => build({ workspace, coreRoot: CORE }).files);
+    const apart = [...new Set([...withMine.keys(), ...withCore.keys()])].filter((name) => withMine.get(name) !== withCore.get(name));
+    check("with the maintainer plugin enabled, every plugin file is the one this core writes", withMine.has("skills/ship/SKILL.md") && apart.length === 0, apart.join(", "));
   }
 
   // How paths are quoted in the hook commands
