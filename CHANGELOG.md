@@ -4,6 +4,16 @@ Agent-integration pack (`Dodd-Zone/dodd-pack-agent-integration`). Each release h
 
 ## Unreleased
 
+## 0.3.3 (2027-01-04)
+
+- **Changed:** Works with Dodd core 0.67 — Codex and Antigravity get Dodd's rules and skills the way that core keeps them.
+- **Fixed:** The support table is exact — the Git checks work with every agent, and WSL is not tested.
+- **Fixed:** The Git check before a commit lets full-length placeholders of keys through with Dodd 0.66.3 too, and names each key once.
+
+### Upgrade notes
+
+See `changelog/0.3.3.md` for the steps (Before, Automatic, After, Optional, Verify).
+
 ## 0.3.2 (2026-12-25)
 
 - **Fixed:** The syncs no longer replace a settings file of Claude Code or Codex that they can't read with Dodd's entry alone
